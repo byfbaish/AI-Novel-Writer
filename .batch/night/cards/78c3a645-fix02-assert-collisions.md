@@ -136,7 +136,7 @@ To: 豆包联络人 · AI writer项目组 · 群分身
 - 报告：`.batch/night/staging/78c3a645-fix02-report.md`，末行 `<!-- DONE -->`。
 - **报告头三行定式**：第 1 行 `执行方：豆包`；第 2 行 `模型与计费` 三元组按第 9 项格式写 `model=… | 倍率=… | provider=…`；第 3 行写起点 HEAD／终点 HEAD／`git diff --numstat HEAD` 原文。缺行判不通过。
 - 报告须逐条覆盖 §2 的 15 个编号（25 条按编号归并），每条给**文件:行 + 命令输出**；不许只写「已修」。
-- 信号：`.batch/night/signals/doubao/78c3a645-fix02.done`，正文三行：卡号 / 回执路径 / `<!-- DONE -->`。
+- 信号：`C:\dsh-relay\signals\doubao\78c3a645-fix02.done`（relay 现行 watch 目录；旧写法 `.batch/night/signals/doubao/…` 自 11-22 起非 watch 目标、投了不触发，已在 v2 更正），正文三行：卡号 / 回执路径 / `<!-- DONE -->`。
 - 回执路径与字节数经联络人转给项目总负责人；本卡不要求 push。
 
 ## 6. 派验与首验【A 类】
@@ -147,8 +147,9 @@ To: 豆包联络人 · AI writer项目组 · 群分身
 
 ## 7. 版本纪律
 
-- 本件为 v1 首次投出版；后续修改另存 `78c3a645-fix02.v2.md`，不覆盖本文件。
-- 投出后由项目总负责人记账：投出版 sha256 前 16 + 行数／字节。
+- **v1**＝首次投出版（157 行／14,285 B／sha256 前 16 `b314185fbdefcdd5`，入库 `f6f59b80a`），已投豆包并受理（turnCount 4→6），**留档不覆盖**。
+- **v2**＝本次更正：仅 §5 信号路径一处（`.batch/night/signals/doubao/…` → `C:\dsh-relay\signals\doubao\…`，旧路径自 11-22 起非 relay watch 目标、投了不触发）。**施工段（§0–§4、§6）与 v1 零差异，判据未动，不重投、不打断已开工的豆包**；执行方按 v1 施工即合规，信号若仍按 v1 写旧路径亦不判不合格（settler 会在 relay 路径另写一份）。
+- 后续修改另存 `.v3.md`；记账两行并记：投出版哈希＋现行版哈希。
 
 ## 8. 身份与投递
 
