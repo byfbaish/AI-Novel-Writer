@@ -19,30 +19,44 @@
 | 谁判 | 主人判「能不能用」；QA 判「读数与判据」；文笔层交金牌编辑（另行） |
 | 本期不做 | §6③ 中断后恢复、C4 换壳合并、任何阈值定标 |
 
-**分支现状（开跑前必须知道的一行）**
+**⚠️ 待主人拍板（一行）**
 
-- 实机默认跑 **`develop`**（主工作树 `C:\develop\workspace\AI-writer\develop`），当前 HEAD = `33b1db8a9`。
-- C4 换壳在 `card/c4-ui-rd-swap`（`0fb7a5ecf`，97 项未提交）——**未 merge、不进实机**；它只承担换壳验证，实机不依赖它。
-- A/B/F 器件在 `card/2b48974e-s1abf`（`f88f1da4c`）——**也未 merge**；实机若要带器件跑，须先由 admin 批 merge 并重跑判据（§5.4）。**不批就按纯 develop 跑，器件只用于事后抽检。**
+> **是否把 `f88f1da4` merge 进 `develop`？** 不 merge 就一律在卡分支 `card/2b48974e-s1abf` 上跑；merge 归主人点头，Bot 不自行合并、不 push。
+
+**分支现状（开跑前必须知道的三行）**
+
+- **实机基线 = 卡分支 `card/2b48974e-s1abf`，提交 `f88f1da4c`**（worktree `C:\develop\workspace\AI-writer\wt-s1b`，porcelain 0 行）。三类读数与判据 8 的 `888→875`、`37 passed` **只在这条分支上存在**。
+- **`develop`（主树，HEAD `33b1db8a9`）没有合入该提交**：`git merge-base --is-ancestor f88f1da4 HEAD` → **NO**；`scripts/lib/syntax/cross-chapter.mjs` 不存在；`scripts/syntax-check.mjs` 仍是 11-27 的 `9b329b741`。因此 **develop 上三类读数不齐、`888→875` 与 37 测试不可复现**（QA 实测：F 那 2 条是 `tier:'verdict'` 且无 `pairs`）。
+- C4 换壳在 `card/c4-ui-rd-swap`（`0fb7a5ecf`，97 项未提交）——**未 merge、不进实机**，只承担换壳验证。
 
 ---
 
 ## 2 前置检查（每条都给期望输出；对不上就别开跑）
 
-逐条在 `C:\develop\workspace\AI-writer\develop` 下执行，**每条记录 exit code 与首行输出**。
+**树约定（每条都标了在哪跑）**：`卡分支`＝`C:\develop\workspace\AI-writer\wt-s1b`（`card/2b48974e-s1abf` @ `f88f1da4c`）；`主树`＝`C:\develop\workspace\AI-writer\develop`（`33b1db8a9`）。**实机基线是卡分支**——第 5、6、7 条在 `develop` 上必然对不上（该树没有 `cross-chapter.mjs`、`syntax-check.mjs` 仍是 11-27 的 `9b329b741`），不要在那里跑。
 
-| # | 命令 | 期望输出 |
-|---|---|---|
-| 1 | `git rev-parse --abbrev-ref HEAD` | `main`（或 admin 当轮指定的分支名）；不是就别跑 |
-| 2 | `git log -1 --format=%h` | 与手册头部「当前 HEAD」一致；不一致先问 admin |
-| 3 | `git status --porcelain -uall \| wc -l` | `0`；非 0 说明主树有未提交改动，**先停** |
-| 4 | `node scripts/check-fast.mjs` | 末行 `[check:fast] 全部通过。`、`0 项不合规`、exit 0 |
-| 5 | `node node_modules/vitest/vitest.mjs run scripts/__tests__/syntax-check.test.mjs` | `Tests 37 passed (37)`、`Test Files 1 passed (1)` |
-| 6 | `node scripts/syntax-check.mjs <blind-eval 路径> --stats --phrases .runtime/res-eval/phrases.v1.json` | `covered=30/49`、`verdict_covered=20/49`、`total clauses=875 short=80 (9.1%)` |
-| 7 | `git grep --untracked -nE "threshold\|阈值" -- scripts/lib/syntax scripts/syntax-check.mjs` | **0 行、exit 1**（有输出＝有人在源码里塞了阈值，停） |
-| 8 | `ls ~/.cache/magpie/bun/install-cache/ \| grep -c doubao` | ≥1；再 `grep -l "doubao_wrong_chat" <该目录>/doubao.mjs` 须命中 ⇒ 0.1.17-local.1 补丁在位 |
-| 9 | `ls %USERPROFILE%\.ai-novel-writer-dev\generations` | 看到目标工程目录；新建工程前可为空 |
-| 10 | 豆包客户端：新建工作任务可发送 | 能发一条「测试」，30 秒内有回复 |
+每条记录 exit code 与首行输出。
+
+| # | 树 | 命令 | 期望输出 |
+|---|---|---|---|
+| 1 | 两树 | `git rev-parse --abbrev-ref HEAD` | 卡分支 `card/2b48974e-s1abf`；主树 `main`。不是就别跑 |
+| 2 | 两树 | `git log -1 --format=%h` | 卡分支 `f88f1da4c`；主树 `33b1db8a9`。不一致先问 admin |
+| 3 | 卡分支 | `git status --porcelain -uall \| wc -l` | `0`；非 0 先停 |
+| 3b | 主树 | `git status --porcelain -uall` | **当前有 11 行 dirty（QA 跑之前既有的未提交改动）**：开跑前须归零，或逐行在日志里写明来历时才能忽略；不许在 dirty 状态上起实机 |
+| 4 | 两树 | `pnpm run typecheck` | exit 0、错误 0 条（实测 19s） |
+| 4b | 两树 | `node scripts/check-fast.mjs` | 末行 `[check:fast] 全部通过。`、`0 项不合规`、exit 0 |
+| 5 | **卡分支** | `node node_modules/vitest/vitest.mjs run scripts/__tests__/syntax-check.test.mjs` | `Tests 37 passed (37)`、`Test Files 1 passed (1)`（**develop 无此测试件，不可复现**） |
+| 6 | **卡分支** | `node scripts/syntax-check.mjs .runtime/res-eval/blind-eval-v1.md --stats --phrases .runtime/res-eval/phrases.v1.json` | `covered=30/49`、`verdict_covered=20/49`、`total clauses=875 short=80 (9.1%)`（修前 `888/92`；**develop 不可复现**） |
+| 6b | **卡分支** | `node scripts/syntax-check.mjs .runtime/res-eval/blind-eval-v1.md --json` | 三档读数齐且 A/B 全 `tier:'report'`：`A4=80` 条、`B3=0`、`B4=0`、`pairs=1`（`pairs_truncated=false`）、`schemaVersion=1`（`develop` 上 F 是 `tier:'verdict'` 且**无 `pairs` 字段**） |
+| 7 | **卡分支** | `git grep --untracked -nE "threshold\|阈值" -- scripts/lib/syntax scripts/syntax-check.mjs` | **0 行、exit 1**（有输出＝有人在源码里塞了阈值，停） |
+| 8 | 两树 | `ls ~/.cache/magpie/bun/install-cache/ \| grep -c doubao` | ≥1；再 `grep -l "doubao_wrong_chat" <该目录>/doubao.mjs` 须命中 ⇒ 0.1.17-local.1 补丁在位 |
+| 9 | 两树 | `ls %USERPROFILE%\.ai-novel-writer-dev\generations` | 看到目标工程目录；新建工程前可为空 |
+| 10 | 两树 | 豆包客户端新建工作任务可发送 | 能发一条「测试」，30 秒内有回复 |
+
+**命令陷阱（两条，都会让主人当场跑不通）**
+
+- `npx tsc` 在本机报 `MODULE_NOT_FOUND`（解析到 `C:\develop\workspace\AI-writer\typescript\bin\tsc`）⇒ 一律写 `pnpm run typecheck`，不要用 `npx tsc`。
+- 卡分支的 `node_modules` 是 junction：`pnpm test` 会在 `runDepsStatusCheck`（`pnpm.mjs`）崩掉、与代码无关 ⇒ 测试直接用上面的 `node node_modules/vitest/vitest.mjs run …`；若 `pnpm dev` 也因 junction 起不来，用主树 `develop` 起应用、卡分支只跑读数命令（读数不依赖应用进程）。
 
 **第 8 条不满足**＝BU七 补丁未装入，长回复会被 3 分钟判停丢掉整条结果 ⇒ 先装补丁再跑（装法见 `notes/env-and-conventions.md`，装前备份 `C:\tmp\doubao.mjs.bak-20261128-0415`）。
 
