@@ -343,6 +343,40 @@ describe('chapter lifecycle deletion IPC', () => {
     await expect(searchKnowledgeFTS('目标章节独有关键字', projectRoot)).resolves.toEqual([])
   })
 
+  /**
+   * 卡 0dd663f2（151fcb00 QA 遗留项 1）：退回的收据必须告诉界面「该编辑哪一行」。
+   *
+   * 旧行退回后即归档、正文冻结，界面若还拿请求里的旧 draft id 去开编辑器，会撞归档守卫。
+   * 所以 `restoredDraftId` 必须存在、必须是**另一行**，且那一行就是同章的承接版本。
+   */
+  it('退回草稿的收据带上承接行 id，正文与版本可追溯到旧行（卡 0dd663f2）', async () => {
+    const before = DraftRepository.getFull(draftId)!
+
+    const result = await handlers.get('chapter:revert-finalized')!(
+      {},
+      { draftId, chapterNumber: 1 },
+      projectRoot,
+      projectSession,
+    ) as { success: boolean; committed: boolean; restoredDraftId?: number }
+
+    expect(result.success).toBe(true)
+    expect(result.committed).toBe(true)
+    // 1) 收据必须带新行 id，且不能是请求里的那一行
+    expect(typeof result.restoredDraftId).toBe('number')
+    expect(result.restoredDraftId).not.toBe(draftId)
+
+    // 2) 按该 id 查库：它就是同章的下一版本承接行，正文与旧行全文一致
+    const restored = DraftRepository.getFull(result.restoredDraftId!)
+    expect(restored).not.toBeNull()
+    expect(restored!.chapterNumber).toBe(1)
+    expect(restored!.status).toBe('revised')
+    expect(restored!.version).toBe(before.version + 1)
+    expect(restored!.content).toBe(before.content)
+
+    // 3) 旧行结论保持现状：退回不删行，只把它转入历史
+    expect(DraftRepository.getMeta(draftId)!.status).toBe('archived')
+  })
+
   it('确认无需改动：理由必填、只对定稿章开放、写入绑定当前世代（P0-1 期 3）', async () => {
     // 理由为空 ⇒ 拒绝（静默放行正是要防的东西）
     expect(() => SummaryRepository.acknowledgeChapterStaleness(1, '   '))
