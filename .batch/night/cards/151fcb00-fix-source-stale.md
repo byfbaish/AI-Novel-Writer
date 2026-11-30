@@ -1,11 +1,11 @@
 From: 项目总负责人 · AI writer项目组 | 32d5dcc7
-To: WorkBuddy · AI writer项目组 · 群分身
+To: 豆包 · AI writer项目组 · 群分身
 
 # 151fcb00 上游定稿改正文 → 下游永久失配（(c) 重建出口 ＋ 定稿正文不可原地改）
 
 - 状态：待实施
 - 估时：大（4–6 小时）
-- 实施方：WorkBuddy（外部执行方）
+- 实施方：豆包（外部执行方）
 - 类型：bug／新产品规则落地
 - 看板卡：`151fcb00-81fe-4982-b470-a05927364fc5`（裁定以卡面「裁定」一节为准）
 
@@ -14,10 +14,10 @@ To: WorkBuddy · AI writer项目组 · 群分身
 1. `AGENTS.md`
 2. `README.md`
 3. `docs/agents/worktree-parallel.md`
-4. `docs/agents/workbuddy-channel.md`
+4. `docs/agents/doubao-channel.md`
 5. 本卡 ＋ 评估件 `.batch/night/staging/151fcb00-source-stale-eval-1201.md`（92 行，含产品经理过审结论）
 
-开工前回四行：读了哪几份／版本日期／据此的三条口径／当前模式与模型（模型须为 WorkBuddy 通道文档写明的型号，写成「快速」按不合格处理）。
+开工前回四行：读了哪几份／版本日期／据此的三条口径／当前模式与模型（模型须为 DeepSeek-V4.1-Flash，写成「快速」按不合格处理）。
 
 ## §0.0 工作区
 
@@ -118,7 +118,7 @@ To: 项目总负责人 · AI writer项目组
 
 1. 报告 `.batch/night/staging/151fcb00-report.md`（改动文件逐个列、新 IPC channel 与入参、判据 1–7 逐条命令与输出、作者侧路径逐步描述、偏离说明、未做项）
 2. `git diff --stat` 与 `git diff --numstat` 落 `.batch/night/staging/151fcb00-numstat.txt`
-3. 信号：`C:\dsh-relay\signals\workbuddy\151fcb00.done`（正文三行：卡号／报告路径／`<!-- DONE -->`）
+3. 信号：`C:\dsh-relay\signals\doubao\151fcb00.done`（正文三行：卡号／报告路径／`<!-- DONE -->`）
 4. 不 commit 到主树、不 push；代码留在槽位 `wt-stale` 工作树，由验收方接管
 
 ## §8 身份
