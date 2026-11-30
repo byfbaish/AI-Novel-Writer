@@ -5,6 +5,10 @@
  * 用法：
  *   node scripts/syntax-check.mjs <path...> [--json] [--stats]
  *                               [--phrases <json>] [--extract-rejects <out.json>]
+ *                               [--narrative-only] [--no-cross-chapter]
+ *
+ * `--narrative-only`：读数只按 `denominator=narrative` 口径打印（不改命中集合）。
+ * `--no-cross-chapter`：跳过跨章配对，只去掉 `pairs`，不改 `hits`。
  *
  * 退出码：0 正常完成（有无命中都 0，测量仪不阻断）；2 参数/输入/词表错误。
  * 语料纪律：反例库只能写到 `.runtime/` 下，其它目标直接拒写；语料原句只经 stdout 流出。
@@ -15,19 +19,23 @@ import path from 'node:path'
 import process from 'node:process'
 import { createHash } from 'node:crypto'
 import {
+  READING_RULES,
   RULES,
   RULESET_VERSION,
   UNSUPPORTED,
   analyzeSentences,
+  clauseReadings,
   narrativeReadings,
   normalizeForMatch,
   runRules,
 } from './lib/syntax/rules.mjs'
 import { extractRejects, loadArms, parseInputs, scoreCoverage } from './lib/syntax/corpus.mjs'
 import { evaluateGate, tierOf } from './lib/syntax/gate.mjs'
+import { READINGS_CONSTANTS as CROSS_CHAPTER_CONSTANTS, findCrossChapterPairs } from './lib/syntax/cross-chapter.mjs'
 
 const COVERAGE_RANGE = ['A', 'B', 'H', 'F']
-const USAGE = 'node scripts/syntax-check.mjs <path...> [--json] [--stats] [--phrases <json>] [--extract-rejects <out.json>]'
+const USAGE = 'node scripts/syntax-check.mjs <path...> [--json] [--stats] [--phrases <json>] '
+  + '[--extract-rejects <out.json>] [--narrative-only] [--no-cross-chapter]'
 
 function fail(message) {
   process.stderr.write(`${message}\n`)
@@ -36,11 +44,20 @@ function fail(message) {
 
 function parseArgs(argv) {
   const paths = []
-  const flags = { json: false, stats: false, phrases: null, extractRejects: null }
+  const flags = {
+    json: false,
+    stats: false,
+    phrases: null,
+    extractRejects: null,
+    narrativeOnly: false,
+    crossChapter: true,
+  }
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index]
     if (argument === '--json') flags.json = true
     else if (argument === '--stats') flags.stats = true
+    else if (argument === '--narrative-only') flags.narrativeOnly = true
+    else if (argument === '--no-cross-chapter') flags.crossChapter = false
     else if (argument === '--phrases' || argument === '--extract-rejects') {
       const value = argv[index + 1]
       if (!value || value.startsWith('--')) fail(`missing value for ${argument}\n用法：${USAGE}`)
@@ -97,7 +114,7 @@ function readInput(filePath, phraseEntries) {
       units,
       sentences,
       hits,
-      readings: narrativeReadings(sentences),
+      readings: { ...narrativeReadings(sentences), ...clauseReadings(sentences) },
       commentLines: input.commentLines,
     })
   }
@@ -106,7 +123,7 @@ function readInput(filePath, phraseEntries) {
 
 // 误报闸门与 tier 裁定见 `scripts/lib/syntax/gate.mjs`（evaluateGate / tierOf）。
 
-function buildDocument(results, phraseTable, gate) {
+function buildDocument(results, phraseTable, gate, cross, options) {
   const inputs = []
   const hits = []
   const readings = []
@@ -131,21 +148,34 @@ function buildDocument(results, phraseTable, gate) {
         narrativeSentenceUnitsP50: chapter.readings.p50,
         shortSentenceRatio: chapter.readings.shortRatio,
         categoryDensityPer1k: density,
+        clause_count: chapter.readings.clauseCount,
+        narrative_clause_count: chapter.readings.narrativeClauseCount,
+        short_clause_count: chapter.readings.shortClauseCount,
+        narrative_short_clause_count: chapter.readings.narrativeShortClauseCount,
+        short_clause_ratio: chapter.readings.shortClauseRatio,
+        narrative_short_clause_ratio: chapter.readings.narrativeShortClauseRatio,
+        readingsOnly: true,
       })
       for (const chapterHit of chapter.hits) {
-        hits.push({
+        const entry = {
           source_path: result.sourcePath,
           id: chapter.id,
           arm: chapter.arm,
           line_no: chapterHit.line_no,
           col: chapterHit.col,
+          sentence_no: chapterHit.sentenceIndex + 1,
           category: chapterHit.category,
-          tier: tierOf(chapterHit.category, gate),
+          tier: chapterHit.readingOnly === true ? 'report' : tierOf(chapterHit.category, gate),
           confidence: chapterHit.confidence,
           sentence: chapterHit.sentence,
           hint: chapterHit.hint,
           requires: chapterHit.requires,
-        })
+        }
+        if (chapterHit.clause_no !== undefined) entry.clause_no = chapterHit.clause_no
+        if (chapterHit.ruleId !== undefined) entry.ruleId = chapterHit.ruleId
+        if (chapterHit.narrative !== undefined) entry.narrative = chapterHit.narrative
+        if (chapterHit.readingOnly === true) entry.readingOnly = true
+        hits.push(entry)
       }
     }
   }
@@ -159,11 +189,14 @@ function buildDocument(results, phraseTable, gate) {
       name: 'syntax-check',
       version: RULESET_VERSION,
       phrasesVersion: phraseTable?.version ?? null,
-      ruleIds: RULES.map(rule => rule.id),
+      ruleIds: [...RULES, ...READING_RULES].map(rule => rule.id),
+      readings_scope: options?.narrativeOnly ? 'narrative' : 'all',
     },
     inputs,
     hits,
     readings,
+    pairs: cross.pairs,
+    pairs_truncated: cross.truncated,
     unsupported: UNSUPPORTED,
   }
 }
@@ -173,7 +206,7 @@ function compare(left, right) {
   return left < right ? -1 : 1
 }
 
-function printStats(results, gate, phraseTable, out = text => process.stdout.write(text)) {
+function printStats(results, gate, phraseTable, cross, options, out = text => process.stdout.write(text)) {
   const lines = []
   const items = results.flatMap(result => extractRejects(
     result.chapters.map(chapter => ({ id: chapter.id, commentLines: chapter.commentLines })),
@@ -194,7 +227,7 @@ function printStats(results, gate, phraseTable, out = text => process.stdout.wri
   }
   const hitsInRange = [...hitsByChapter].map(([id, chapterHits]) => [
     id,
-    chapterHits.filter(hit => COVERAGE_RANGE.includes(hit.category)),
+    chapterHits.filter(hit => COVERAGE_RANGE.includes(hit.category) && hit.readingOnly !== true),
   ])
   const coverage = scoreCoverage(items, new Map(hitsInRange), sentencesByChapter,
     new Set([...verdictCategories].filter(category => COVERAGE_RANGE.includes(category))))
@@ -220,7 +253,7 @@ function printStats(results, gate, phraseTable, out = text => process.stdout.wri
     for (const result of results) {
       for (const chapter of result.chapters) {
         const counts = ['A', 'B', 'H', 'F']
-          .map(category => `${category}=${chapter.hits.filter(hit => hit.category === category).length}`)
+          .map(category => `${category}=${chapter.hits.filter(hit => hit.category === category && hit.readingOnly !== true).length}`)
           .join(' ')
         lines.push(`  ${chapter.id} arm=${chapter.arm ?? 'null'} units=${chapter.units} ${counts}`)
       }
@@ -229,6 +262,59 @@ function printStats(results, gate, phraseTable, out = text => process.stdout.wri
     lines.push('')
     lines.push('arm gate: skipped (no arm labels next to the input)')
   }
+
+  const percent = value => `${(value * 100).toFixed(1)}%`
+  lines.push('')
+  lines.push(options?.narrativeOnly === true
+    ? 'readings (no verdict, denominator=narrative)'
+    : 'readings (no verdict)')
+  const totals = { clause: 0, short: 0, narrative: 0, narrativeShort: 0 }
+  for (const result of results) {
+    for (const chapter of result.chapters) {
+      const item = chapter.readings
+      totals.clause += item.clauseCount
+      totals.short += item.shortClauseCount
+      totals.narrative += item.narrativeClauseCount
+      totals.narrativeShort += item.narrativeShortClauseCount
+      if (options?.narrativeOnly === true) {
+        lines.push(`  ${chapter.id} narr=${item.narrativeClauseCount} shortNarr=${item.narrativeShortClauseCount}`
+          + ` (${percent(item.narrativeShortClauseRatio)}) | denominator=narrative`)
+      } else {
+        lines.push(`  ${chapter.id} clauses=${item.clauseCount} short=${item.shortClauseCount}`
+          + ` (${percent(item.shortClauseRatio)})`
+          + ` | narr=${item.narrativeClauseCount} shortNarr=${item.narrativeShortClauseCount}`
+          + ` (${percent(item.narrativeShortClauseRatio)}) | denominator=all|narrative`)
+      }
+    }
+  }
+  if (options?.narrativeOnly === true) {
+    const ratio = totals.narrative === 0 ? 0 : totals.narrativeShort / totals.narrative
+    lines.push(`  total narr=${totals.narrative} shortNarr=${totals.narrativeShort}`
+      + ` (${percent(ratio)}) | denominator=narrative`)
+  } else {
+    const ratioAll = totals.clause === 0 ? 0 : totals.short / totals.clause
+    const ratioNarrative = totals.narrative === 0 ? 0 : totals.narrativeShort / totals.narrative
+    lines.push(`  total clauses=${totals.clause} short=${totals.short} (${percent(ratioAll)})`
+      + ` | narr=${totals.narrative} shortNarr=${totals.narrativeShort} (${percent(ratioNarrative)})`
+      + ' | denominator=all|narrative')
+  }
+  lines.push('  (readings 只出数，不进 verdict_covered、不进误报闸门；口径见 READINGS_CONSTANTS)')
+
+  lines.push('')
+  if (cross?.skipped === 'single input') {
+    lines.push('cross-chapter: skipped (single input)')
+  } else if (cross?.skipped === 'disabled') {
+    lines.push('cross-chapter: skipped (--no-cross-chapter)')
+  } else if (cross) {
+    const strong = cross.pairs.filter(pair => pair.level === 'strong').length
+    const weak = cross.pairs.filter(pair => pair.level === 'weak').length
+    lines.push(`cross-chapter pairs=${cross.total} (strong=${strong} weak=${weak}) listed=${cross.pairs.length}`
+      + ` pairs_truncated=${cross.truncated}`)
+    if (cross.truncated) {
+      lines.push(`cross-chapter: 共 ${cross.total} 对，已列前 ${CROSS_CHAPTER_CONSTANTS.maxPairs} 对`)
+    }
+  }
+
   const text = `${lines.join('\n')}\n`
   out(text)
   for (const warning of gate.warnings) process.stderr.write(`${warning}\n`)
@@ -249,6 +335,14 @@ function main() {
   const phraseTable = flags.phrases ? loadPhraseTable(flags.phrases) : null
   const results = paths.map(filePath => readInput(filePath, phraseTable?.entries ?? { H: [], G: [] }))
   const gate = evaluateGate(results.flatMap(result => result.chapters))
+  const options = { narrativeOnly: flags.narrativeOnly, crossChapter: flags.crossChapter }
+  const chapters = results.flatMap(result => result.chapters.map(chapter => ({
+    id: chapter.id,
+    sentences: chapter.sentences,
+  })))
+  const cross = flags.crossChapter
+    ? findCrossChapterPairs(chapters)
+    : { pairs: [], total: 0, truncated: false, skipped: 'disabled' }
 
   if (flags.extractRejects) {
     const target = extractPathGuard(flags.extractRejects)
@@ -282,24 +376,28 @@ function main() {
   }
 
   if (flags.json) {
-    const document = buildDocument(results, phraseTable, gate)
+    const document = buildDocument(results, phraseTable, gate, cross, options)
     const render = `${JSON.stringify(document, null, 2)}\n`
     if (!listIsSorted(document.hits)) fail('internal: hits are not sorted')
     process.stdout.write(render)
-    if (flags.stats) printStats(results, gate, phraseTable, text => process.stderr.write(text))
+    if (flags.stats) printStats(results, gate, phraseTable, cross, options, text => process.stderr.write(text))
     return
   }
 
   if (flags.stats) {
-    printStats(results, gate, phraseTable)
+    printStats(results, gate, phraseTable, cross, options)
     return
   }
 
-  const document = buildDocument(results, phraseTable, gate)
+  const document = buildDocument(results, phraseTable, gate, cross, options)
   const humanReadable = document.hits
     .map(hit => `${hit.source_path}:${hit.line_no}:${hit.col} [${hit.category}/${hit.tier}] ${hit.hint}`)
-  process.stdout.write(`${humanReadable.join('\n')}${humanReadable.length > 0 ? '\n' : ''}`)
-  process.stdout.write(`hits=${document.hits.length} inputs=${document.inputs.length}\n`)
+  const pairLines = document.pairs
+    .map(pair => `pair ${pair.a.input_id}:${pair.a.line_no} ↔ ${pair.b.input_id}:${pair.b.line_no}`
+      + ` l1=${pair.l1} ${pair.level}`)
+  process.stdout.write(`${[...humanReadable, ...pairLines].join('\n')}${humanReadable.length + pairLines.length > 0 ? '\n' : ''}`)
+  process.stdout.write(`hits=${document.hits.length} inputs=${document.inputs.length} pairs=${document.pairs.length}`
+    + `${document.pairs_truncated ? ' pairs_truncated=true' : ''}\n`)
 }
 
 function listIsSorted(hits) {

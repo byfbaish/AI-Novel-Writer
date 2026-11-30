@@ -14,6 +14,10 @@ const CHAPTER_HEADING = /^##\s+(P\d\d)\b/u
 const COMMENT_LINE = /^-\s+/u
 const ANSWER_LINE = /^-\s+Q\d/u
 const SEPARATOR_LINE = /^---\s*$/u
+/** markdown 表格行：`| a | b |`。表格竖线会被切成 3 单位分句，必须先置空（否则 A 读数虚高、B4 伪命中）。 */
+const TABLE_LINE = /^\s*\|/u
+/** markdown 表格分隔行：`--- | --- |` 或 `| :--- | ---: |`。 */
+const TABLE_RULE = /^\s*\|?\s*:?-{2,}/u
 const QUOTE_FRAGMENT = /[”“"]([^”“"]{4,120})[”“"]/gu
 
 /** 读旁挂的 key 文件（`<corpus-stem>.key.json`，兼容 `<corpus>.key.json`）取每篇的臂标签；没有就返回 null。 */
@@ -55,7 +59,11 @@ export function parseInputs(filePath, text) {
       const line = lines[lineNo - 1] ?? ''
       const isComment = COMMENT_LINE.test(line)
       if (isComment && !ANSWER_LINE.test(line)) commentLines.push({ lineNo, text: line })
-      const isStructural = isComment || SEPARATOR_LINE.test(line) || CHAPTER_HEADING.test(line)
+      const isStructural = isComment
+        || SEPARATOR_LINE.test(line)
+        || CHAPTER_HEADING.test(line)
+        || TABLE_LINE.test(line)
+        || TABLE_RULE.test(line)
       body.push(isStructural ? '' : line)
     }
     inputs.push({

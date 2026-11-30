@@ -5,15 +5,20 @@ import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it } from 'vitest'
 import {
+  READING_RULES,
   RULES,
   UNSUPPORTED,
   a1,
   a2,
   a3,
+  a4,
   analyzeSentences,
   b1,
   b2,
+  b3,
+  b4,
   c1,
+  clauseReadings,
   countUnits,
   d1,
   f1,
@@ -21,9 +26,11 @@ import {
   h1,
   narrativeReadings,
   normalizeForMatch,
+  splitClauses,
 } from '../lib/syntax/rules.mjs'
 import { evaluateGate, tierOf } from '../lib/syntax/gate.mjs'
 import { extractRejects, parseInputs, scoreCoverage } from '../lib/syntax/corpus.mjs'
+import { findCrossChapterPairs } from '../lib/syntax/cross-chapter.mjs'
 
 // 全部例句为自造，不含任何批语/语料原句。
 const CLI = fileURLToPath(new URL('../syntax-check.mjs', import.meta.url))
@@ -283,5 +290,169 @@ describe('CLI 契约', () => {
 
   it('归一化只去空白与标点，保留汉字与字母', () => {
     expect(normalizeForMatch('他说：“走吧——快！”')).toBe('他说走吧快')
+  })
+})
+
+describe('扩三类读数：A 只出数 / B 形态 / F 跨章（判据①–⑦）', () => {
+  it('判据① 分句以中文标点切分，序号与字数逐项可指回', () => {
+    const clauses = splitClauses('他把碗放下，抬手，走了。')
+    expect(clauses.map(clause => clause.text)).toEqual(['他把碗放下，', '抬手，', '走了。'])
+    expect(clauses.map(clause => clause.units)).toEqual([5, 2, 2])
+    expect(clauses.map(clause => clause.no)).toEqual([1, 2, 3])
+  })
+
+  it('判据① 读数同时给「全部分句」与「叙述分句」两套分母', () => {
+    const readings = clauseReadings(analyzeSentences('他拿碗。他说：“走。”短。').sentences)
+    expect(readings.clauseCount).toBe(4)
+    expect(readings.shortClauseCount).toBe(4)
+    expect(readings.shortClauseRatio).toBe(1)
+    // 叙述口径按「分句内不含引号」判：收尾的闭引号会把「短。」并进对白残片，故叙述分句是 2 条。
+    expect(readings.narrativeClauseCount).toBe(2)
+    expect(readings.narrativeShortClauseCount).toBe(2)
+    expect(readings.narrativeShortClauseRatio).toBe(1)
+  })
+
+  it('判据①⑥ A4 位置清单给句序号/行号/字数，且 tier=report、不入判定集', () => {
+    const hits = a4(ctxOf('他拿碗，走。\n他把门推开。'))
+    expect(hits).toHaveLength(2)
+    expect(hits[0].hint).toBe('A4:units=3 clause=1')
+    expect(hits[0].clause_no).toBe(1)
+    expect(hits[0].line_no).toBe(1)
+    expect(hits[0].readingOnly).toBe(true)
+    expect(READING_RULES.find(rule => rule.id === 'A4').tier).toBe('report')
+    expect(tierOf('A', evaluateGate([{ arm: null, units: 1000, hits: [] }]))).toBe('report')
+  })
+
+  it('判据①（判据 8 回归）表格行与分隔行不产生分句', () => {
+    const corpusText = ['## P01', '', '他拿碗。', '', '| P01 | 说明 |', '| --- | --- |', '', '- Q1：　无'].join('\n')
+    const inputs = parseInputs('table.md', corpusText)
+    expect(inputs).toHaveLength(1)
+    expect(inputs[0].text).not.toContain('|')
+    expect(analyzeSentences(inputs[0].text).sentences.map(sentence => sentence.text)).toEqual(['他拿碗。'])
+  })
+
+  it('判据② B3 抓三项/四项顿号链，两项与含「于是」的不报', () => {
+    expect(b3(ctxOf('他拿碗、筷、勺。'))).toHaveLength(1)
+    const four = b3(ctxOf('他拿碗、筷、勺、盘。'))
+    expect(four).toHaveLength(1)
+    expect(four[0].hint).toBe('B3:items=4')
+    expect(b3(ctxOf('他拿碗、筷。'))).toHaveLength(0)
+    expect(b3(ctxOf('他于是拿碗、筷、勺。'))).toHaveLength(0)
+  })
+
+  it('判据② B4 抓三链/五链，链内插连接词与超长分句断链', () => {
+    const three = b4(ctxOf('他拿碗，他拿筷，他拿勺。'))
+    expect(three).toHaveLength(1)
+    expect(three[0].hint).toBe('B4:chain=3')
+    const five = b4(ctxOf('他抬手，他转身，他迈步，他停住，他回头。'))
+    expect(five).toHaveLength(1)
+    expect(five[0].hint).toBe('B4:chain=5')
+    expect(b4(ctxOf('他拿碗，于是他拿筷，他拿勺。'))).toHaveLength(0)
+    expect(b4(ctxOf('他拿碗，他把大碗端起来放，他拿勺。'))).toHaveLength(0)
+  })
+
+  it('判据③ F 强配对：同故事两章近逐字复现记 strong，并按相似度排序', () => {
+    const result = findCrossChapterPairs([
+      { id: 'P01', sentences: analyzeSentences('他把竹篓扛到柴房门口，抬手擦了把汗。').sentences },
+      { id: 'P03', sentences: analyzeSentences('他把竹篓扛到柴房门口，转身把门推开。').sentences },
+    ])
+    expect(result.total).toBe(1)
+    expect(result.pairs[0].level).toBe('strong')
+    expect(result.pairs[0].a.input_id).toBe('P01')
+    expect(result.pairs[0].b.input_id).toBe('P03')
+    expect(result.pairs_truncated ?? result.truncated).toBe(false)
+  })
+
+  it('判据③ F 弱配对 L1=6 记 weak；同章不成对；纯称谓骨架被排除', () => {
+    const weak = findCrossChapterPairs([
+      { id: 'P01', sentences: analyzeSentences('他拎起木桶往井边走。').sentences },
+      { id: 'P04', sentences: analyzeSentences('他拎起木桶往灶台搁。').sentences },
+    ])
+    expect(weak.pairs[0].level).toBe('weak')
+    expect(weak.pairs[0].l1).toBe(6)
+    const sameChapter = findCrossChapterPairs([
+      { id: 'P01', sentences: analyzeSentences('他拎起木桶往井边走。\n他拎起木桶往灶台搁。').sentences },
+      { id: 'P02', sentences: analyzeSentences('山上的雾散得慢。').sentences },
+    ])
+    expect(sameChapter.total).toBe(0)
+    const nameOnly = findCrossChapterPairs([
+      { id: 'P01', sentences: analyzeSentences('李执事站在门口。').sentences },
+      { id: 'P05', sentences: analyzeSentences('李执事站在窗前。').sentences },
+    ])
+    expect(nameOnly.total).toBe(0)
+  })
+
+  it('判据③ F 单章输入跳过并标 single input', () => {
+    const result = findCrossChapterPairs([
+      { id: 'P01', sentences: analyzeSentences('他拎起木桶往井边走。').sentences },
+    ])
+    expect(result.pairs).toEqual([])
+    expect(result.skipped).toBe('single input')
+  })
+
+  it('判据④ 读数相关源码不出现「阈值」类字样（在测试内读文件）', () => {
+    const scriptsRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+    const sources = [
+      'lib/syntax/rules.mjs',
+      'lib/syntax/gate.mjs',
+      'lib/syntax/corpus.mjs',
+      'lib/syntax/cross-chapter.mjs',
+      'syntax-check.mjs',
+    ]
+    for (const relative of sources) {
+      const source = fs.readFileSync(path.join(scriptsRoot, relative), 'utf8')
+      expect({ file: relative, hit: /threshold|阈值/u.test(source) }).toEqual({ file: relative, hit: false })
+    }
+  })
+})
+
+describe('扩三类 CLI 契约（判据⑤⑥⑦）', () => {
+  const fixtureDir = path.join(temporaryRoot, 'cli-s1ext')
+  fs.mkdirSync(fixtureDir, { recursive: true })
+  fs.writeFileSync(path.join(fixtureDir, 'story.md'), [
+    '## P01',
+    '',
+    '他把竹篓扛到柴房门口，抬手擦了把汗。',
+    '',
+    '## P02',
+    '',
+    '他拎起木桶往井边走。',
+    '',
+    '## P03',
+    '',
+    '他把竹篓扛到柴房门口，转身把门推开。',
+    '',
+  ].join('\n'), 'utf8')
+
+  function run(args) {
+    return spawnSync(process.execPath, [CLI, ...args], { cwd: fixtureDir, encoding: 'utf8' })
+  }
+
+  it('判据⑤ 多章输入两次 --json 逐字节相同', () => {
+    const first = run(['story.md', '--json'])
+    const second = run(['story.md', '--json'])
+    expect(first.status).toBe(0)
+    expect(second.status).toBe(0)
+    expect(first.stdout).toBe(second.stdout)
+    const document = JSON.parse(first.stdout)
+    expect(document.pairs.length).toBeGreaterThan(0)
+    expect(document.readings[0].readingsOnly).toBe(true)
+  })
+
+  it('判据⑥ --stats 有独立读数段，verdict_covered 口径不变', () => {
+    const result = run(['story.md', '--stats'])
+    expect(result.status).toBe(0)
+    expect(result.stdout).toContain('readings (no verdict)')
+    expect(result.stdout).toContain('denominator=all|narrative')
+    expect(result.stdout).toMatch(/verdict_covered=0\/0/)
+    expect(result.stdout).toContain('cross-chapter pairs=1')
+  })
+
+  it('判据⑦ --no-cross-chapter 只去掉 pairs，不改 hits', () => {
+    const withPairs = JSON.parse(run(['story.md', '--json']).stdout)
+    const without = JSON.parse(run(['story.md', '--json', '--no-cross-chapter']).stdout)
+    expect(without.pairs).toEqual([])
+    expect(without.hits).toEqual(withPairs.hits)
+    expect(without.pairs_truncated).toBe(false)
   })
 })
