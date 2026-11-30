@@ -1,6 +1,6 @@
 # 实机执行手册 · 下一次全流程实机（AI writer）
 
-- 版本：v3 · 2026-11-30（v3 按 QA 终检 6 红项修正：分支/HEAD 不写死、typecheck 直跑、语料借主树、Magpie 补丁写实、按钮文案、交叉引用、dirty 枚举）
+- 版本：v4 · 2026-11-30（v4 只改两行：§2-6/6b 补 `--phrases` 口径、§3 按钮改「确认生成（N/5）」）
 - 适用：主人按本手册在**本机**跑一次完整流程（建工程 → 前三章 → 第 4 章起「批量 2 章 → 定稿 → 修稿」）
 - 不含：主人亲自判稿、阈值裁定（阈值一律待主人定，本手册不设阈值）
 - 权威来源：卡面与收口件；本手册只写「照着能跑、跑错能自证」
@@ -46,7 +46,7 @@
 | 4 | 两树 | `node node_modules/typescript/bin/tsc --noEmit` | exit 0、错误 0 条（实测 19s）。**两树都直跑这条**；`pnpm run typecheck` 只在主树可用，卡分支会崩（见下方陷阱 2） |
 | 4b | 两树 | `node scripts/check-fast.mjs` | 末行 `[check:fast] 全部通过。`、`0 项不合规`、exit 0 |
 | 5 | **卡分支** | `node node_modules/vitest/vitest.mjs run scripts/__tests__/syntax-check.test.mjs` | `Tests 37 passed (37)`、`Test Files 1 passed (1)`（**develop 无此测试件，不可复现**） |
-| 6 | **卡分支** | `node scripts/syntax-check.mjs ../develop/.runtime/res-eval/blind-eval-v1.md --stats --phrases ../develop/.runtime/res-eval/phrases.v1.json` | `covered=30/49`、`verdict_covered=20/49`、`total clauses=875 short=80 (9.1%)`。**语料必须借主树路径**：卡分支没有 `.runtime/res-eval/`，用本树相对路径会报 `phrase table not found`／`input not found`、exit 2（QA 实测） |
+| 6 | **卡分支** | `node scripts/syntax-check.mjs ../develop/.runtime/res-eval/blind-eval-v1.md --stats --phrases ../develop/.runtime/res-eval/phrases.v1.json` | `covered=30/49`、`verdict_covered=20/49`、`total clauses=875 short=80 (9.1%)`。**`verdict_covered` 必须带 `--phrases ../develop/.runtime/res-eval/phrases.v1.json` 才是 `20/49`；不带词表会掉到 `covered=15/49`、`verdict_covered=3/49`——那是没带表，不是器件坏了。语料必须借主树路径**：卡分支没有 `.runtime/res-eval/`，用本树相对路径会报 `phrase table not found`／`input not found`、exit 2（QA 实测） |
 | 6b | **卡分支** | `node scripts/syntax-check.mjs ../develop/.runtime/res-eval/blind-eval-v1.md --json --phrases ../develop/.runtime/res-eval/phrases.v1.json` | 三档读数齐且 A/B 全 `tier:'report'`：`A4=80` 条、`B3=0`、`B4=0`、`pairs=1`（`pairs_truncated=false`）、`schemaVersion=1`（`develop` 上 F 是 `tier:'verdict'` 且**无 `pairs` 字段**） |
 | 7 | **卡分支** | `git grep --untracked -nE "threshold\|阈值" -- scripts/lib/syntax scripts/syntax-check.mjs` | **0 行、exit 1**（有输出＝有人在源码里塞了阈值，停） |
 | 8 | 两树 | `grep -rl "doubao_wrong_chat" ~/.cache/magpie/bun/install-cache --include=doubao.mjs \| wc -l` | **期望 ≥1，当前实测 0 ⇒ 补丁未装**。注意 `doubao.mjs` 在 `@T@sha512-*` 子目录里、不在缓存根，`ls … \| grep -c doubao` 会误报 0；实测 4 份 `doubao.mjs` 全 `ver=0.1.5`、`doubao_wrong_chat` 0 命中（全 `.cache/magpie` 扫 40 文件亦 0） |
@@ -71,7 +71,7 @@
 2. **配置检查**（不点生成）：`设置 → 编辑器 → 按单元生成情节大纲` 必须与「故事结构」所选一致。
    - 若选「卷 / 单元结构」而开关是关：先打开开关，再进下一步（否则大纲界面仍是 From/To 章号，极易被判成 bug）。
 3. **生成故事架构 → 情节大纲**：勾选步骤 → `确认生成`。
-   - **点一次就等**，不要连点。弹窗底部按钮是 `确认生成（N/11）`（`src/components/dialogs/ArchitectureConfirmDialog.tsx:1081`）；若它上方出现「会让哪些派生作废」提示块（同文件 `:517`），先读完再决定，不要重复点（重复起的后果见 §5.2 表 `6d03dc68` 行）。
+   - **点一次就等**，不要连点。弹窗底部按钮是 `确认生成（N/5）`（`src/components/dialogs/ArchitectureConfirmDialog.tsx:1081`；`ARCH_STEP_COUNT` 取本地 `ARCH_FILES` 的 5 项，见同文件 `:43-59`、`ProjectTree.tsx:416` 注释亦写 x/5）；若它上方出现「会让哪些派生作废」提示块（同文件 `:517`），先读完再决定，不要重复点（重复起的后果见 §5.2 表 `6d03dc68` 行）。
 4. **角色／世界观**：按界面顺序走完；角色卡生成后**不要**回头重生成（会触发 CHARACTER 冲突）。
 5. **写第 1–3 章**：单章写，逐章「定稿」。每章定稿后看顶部是否有黄条（见 §5.2 表 `cf058b8e` 出口说明）。
 6. **第 4 章起进被验链路**：`批量创作`，起始章＝4、章数＝2 → 生成 → 逐章定稿。
