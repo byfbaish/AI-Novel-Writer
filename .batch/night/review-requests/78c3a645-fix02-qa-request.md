@@ -37,7 +37,7 @@ src/components/panels/sidebar/__tests__/HomeSidebarPanel.recent-removal.browser.
 
 ### 三、纪律与禁改区（[static]）
 
-1. 断言零改动：`git diff -U0 -- 'src/**/__tests__/*' | grep -c '^-.*expect('` ＝ 0、`'^+.*expect('` ＝ 0；`git status --porcelain -- 'src/**/__tests__/*'` 无输出。
+1. 断言零改动：`git diff -U0 -- 'src/**/__tests__/*' | grep -c '^-.*expect('` ＝ 0、`'^+.*expect('` ＝ 0；`src/**/__tests__/**` 的 porcelain 改动只允许两类（按卡面判据 7）：①549 源点新增测试件（逐件 `git hash-object <file>` 必须等于 `git rev-parse 549522d4:<path>`；本轮实测 21 件，其中 20 件一致、`src/stores/navigation/__tests__/navigation-intents.test.ts` 比 549 多一行 fixture `rightView: 'agent'`，为 11-28 首版既有、fix01 判据 7 已过）；②`src/components/layout/v2/__tests__/v3-shell.browser.tsx` 的 2 行接线例外。**除这两类外任何测试改动即判不过。**
 2. 禁改区零改动：`git status --porcelain -- electron src/services/workflows/commands src/i18n/core.ts` 无输出。
 3. 改动面在清单内：`git diff --numstat HEAD` 新增文件必须落在派单件 §3 白名单（9 个产品文件＋同目录配套 `.ts`，每个配套须有「为什么必须动」的一行说明）——超出即判不过。
 4. `git log -1 --oneline` 仍 `0fb7a5ecf`；`pnpm exec tsc --noEmit` 0 错；`node scripts/check-fast.mjs` 过。
