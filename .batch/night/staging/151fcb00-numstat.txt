@@ -1,0 +1,41 @@
+# 151fcb00 改面（git diff --stat / --numstat，2026-12-01 复跑版）
+
+## git diff --stat
+ .../__tests__/chapter-lifecycle-deletion.test.ts   |  32 ++++-
+ .../controllers/chapter-lifecycle-controller.ts    |  17 +++
+ electron/controllers/generation-controller.ts      |   4 +
+ .../repositories/chapter-deletion-repository.ts    |  11 +-
+ electron/repositories/draft-repository.ts          | 157 +++++++++++++++++++++
+ electron/repositories/finalization-repository.ts   |  12 ++
+ electron/services/chapter-deletion-service.ts      |  69 ++++++++-
+ src/components/panels/sidebar/ManuscriptGroup.tsx  |  87 +++++++++++-
+ .../panels/sidebar/finalized-chapter-deletion.ts   |   2 +-
+ .../panels/sidebar/use-chapter-staleness.ts        |  70 ++++++++-
+ src/shared/chapter-staleness.ts                    |  58 ++++++++
+ 11 files changed, 507 insertions(+), 12 deletions(-)
+
+## git diff --numstat
+28	4	electron/controllers/__tests__/chapter-lifecycle-deletion.test.ts
+17	0	electron/controllers/chapter-lifecycle-controller.ts
+4	0	electron/controllers/generation-controller.ts
+9	2	electron/repositories/chapter-deletion-repository.ts
+157	0	electron/repositories/draft-repository.ts
+12	0	electron/repositories/finalization-repository.ts
+66	3	electron/services/chapter-deletion-service.ts
+86	1	src/components/panels/sidebar/ManuscriptGroup.tsx
+1	1	src/components/panels/sidebar/finalized-chapter-deletion.ts
+69	1	src/components/panels/sidebar/use-chapter-staleness.ts
+58	0	src/shared/chapter-staleness.ts
+
+## 新增文件行数（未跟踪；git add 属红线，故用 git diff --no-index -- /dev/null 等价统计）
++47 / -0  src/services/chapter-rebuild.ts
++220 / -0  electron/repositories/__tests__/draft-version-fork.test.ts
++114 / -0  electron/repositories/__tests__/revision-merge-finalized-guard.test.ts
++157 / -0  electron/services/__tests__/chapter-rebuild-exit.test.ts
++70 / -0  src/shared/__tests__/chapter-rebuild-target.test.ts
++56 / -0  src/components/__tests__/chapter-rebuild-affordance.test.ts
+
+## 汇总
+已跟踪 11 文件: +507 / -12
+新增 6 文件: +664 / -0（47+220+114+157+70+56）
+合计: +1171 / -12
