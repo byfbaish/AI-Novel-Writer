@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto'
 import type BetterSqlite3 from 'better-sqlite3'
 import { getProjectDb } from '../database'
 import { ContentRepository } from './content-repository'
+import { hasColumn } from './derived-source-ref'
 import type { DraftSourceDependency } from '../../src/shared/draft-source-dependency'
 
 const DRAFT_META_SELECT = `
@@ -36,6 +37,21 @@ export interface DraftMeta {
 /** 草稿完整数据（含正文） */
 export interface DraftFull extends DraftMeta {
     content: string
+}
+
+/** `DraftRepository.forkVersion` 的收据：旧行已归档，新行是新版本。 */
+export interface DraftVersionFork {
+    archivedDraftId: number
+    draftId: number
+    version: number
+    contentId: number
+}
+
+/** `DraftRepository.archiveActiveFrom` 的一行：被转入历史（正文保留）的草稿。 */
+export interface ArchivedDraftRow {
+    draftId: number
+    chapterNumber: number
+    version: number
 }
 
 function sha256(value: string): string {
@@ -349,6 +365,133 @@ export class DraftRepository {
         return tx()
     }
 
+    /**
+     * 从一条既有草稿派生「同章下一个版本」（卡 151fcb00 §3.2 / 判据 1①③）。
+     *
+     * 定稿过的正文是既成事实：旧行的 `content_id` 与正文哈希是下游血缘的锚点，
+     * 原地改写会让下游永久「依据已变」（实机 live-run-1130 第 6 章就是这么卡死的：
+     * `finalization_outbox.content_revision` 已经到 2，下游还记着旧哈希）。
+     * 所以派生 = 旧行**归档**（正文与 id 永久冻结、仍可读）+ 新行 `version=max+1`
+     * 带一份**新的** contents 行，作者只在适合编辑的那一行上动手。
+     */
+    static forkVersion(params: {
+        draftId: number
+        /** 新行状态：退回草稿回到 `revised`，其余场景默认 `draft`。 */
+        status?: 'draft' | 'revised'
+    }, capturedDatabase?: BetterSqlite3.Database): DraftVersionFork {
+        const db = capturedDatabase ?? getProjectDb()
+        if (!db) throw new Error('[DraftRepository] 数据库未连接')
+
+        const tx = db.transaction(() => {
+            const target = db.prepare(`
+                SELECT id, chapter_number, version, status, source, content_id, word_count, source_dependencies
+                FROM drafts WHERE id = ?
+            `).get(params.draftId) as {
+                id: number
+                chapter_number: number
+                version: number
+                status: string
+                source: string
+                content_id: number
+                word_count: number
+                source_dependencies: string
+            } | undefined
+            if (!target) throw new Error(`草稿不存在：${params.draftId}`)
+            if (target.status === 'archived') {
+                throw Object.assign(new Error('这一稿已经在历史里归档，正文不可再改'), {
+                    code: 'DRAFT_ALREADY_ARCHIVED' as const,
+                })
+            }
+
+            const body = db.prepare('SELECT body FROM contents WHERE id = ?')
+                .get(target.content_id) as { body: string } | undefined
+            const versionRow = db.prepare(
+                'SELECT MAX(version) as maxVer FROM drafts WHERE chapter_number = ?',
+            ).get(target.chapter_number) as { maxVer: number | null }
+            const version = (versionRow.maxVer ?? 0) + 1
+
+            const contentId = Number(
+                db.prepare('INSERT INTO contents(body) VALUES(?)').run(body?.body ?? '').lastInsertRowid,
+            )
+            const outlineRev = hasColumn(db, 'drafts', 'outline_rev')
+                ? (db.prepare('SELECT outline_rev AS outlineRev FROM drafts WHERE id = ?')
+                    .get(target.id) as { outlineRev: number | null } | undefined)?.outlineRev ?? null
+                : null
+            const inserted = outlineRev === null
+                ? db.prepare(`
+                    INSERT INTO drafts (
+                        chapter_number, version, status, source, content_id, word_count, source_dependencies
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                `).run(
+                    target.chapter_number,
+                    version,
+                    params.status ?? 'draft',
+                    target.source,
+                    contentId,
+                    target.word_count,
+                    target.source_dependencies,
+                )
+                : db.prepare(`
+                    INSERT INTO drafts (
+                        chapter_number, version, status, source, content_id, word_count, source_dependencies, outline_rev
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                `).run(
+                    target.chapter_number,
+                    version,
+                    params.status ?? 'draft',
+                    target.source,
+                    contentId,
+                    target.word_count,
+                    target.source_dependencies,
+                    outlineRev,
+                )
+
+            // 旧行只换状态，正文/哈希/id 一律不动 —— 下游仍能解析到它当初记下的那一份。
+            db.prepare("UPDATE drafts SET status = 'archived', updated_at = datetime('now') WHERE id = ?")
+                .run(target.id)
+
+            return {
+                archivedDraftId: target.id,
+                draftId: Number(inserted.lastInsertRowid),
+                version,
+                contentId,
+            }
+        })
+
+        return tx()
+    }
+
+    /**
+     * 「重建第 N 章起」的归档半边（卡 151fcb00 §3.1）：第 N 章起仍在用的草稿
+     * 转入历史，正文保留；已定稿/已归档的行不动（定稿是事实，要改必须先退回草稿）。
+     *
+     * 归档必须在生成**之前**落地：作者点的是「重建」，承诺的是「现有正文留在历史里」。
+     */
+    static archiveActiveFrom(chapterNumber: number): ArchivedDraftRow[] {
+        const db = getProjectDb()
+        if (!db) throw new Error('[DraftRepository] 数据库未连接')
+
+        const tx = db.transaction(() => {
+            const rows = db.prepare(`
+                SELECT id, chapter_number, version FROM drafts
+                WHERE chapter_number >= ? AND status NOT IN ('finalized', 'archived')
+                ORDER BY chapter_number ASC, version ASC
+            `).all(chapterNumber) as Array<{ id: number; chapter_number: number; version: number }>
+            if (rows.length === 0) return []
+            db.prepare(`
+                UPDATE drafts SET status = 'archived', updated_at = datetime('now')
+                WHERE chapter_number >= ? AND status NOT IN ('finalized', 'archived')
+            `).run(chapterNumber)
+            return rows.map(row => ({
+                draftId: row.id,
+                chapterNumber: row.chapter_number,
+                version: row.version,
+            }))
+        })
+
+        return tx()
+    }
+
     /** 列出章节的所有草稿（不含正文，按版本升序） */
     static listByChapter(chapterNumber: number): DraftMeta[] {
         const db = getProjectDb()
@@ -462,6 +605,12 @@ export class DraftRepository {
         if (meta.status !== 'finalized' && status === 'finalized') {
             throw new Error('定稿必须通过原子定稿提交，不能单独更新草稿状态')
         }
+        if (meta.status === 'archived' && status !== 'archived') {
+            throw Object.assign(
+                new Error('这一稿已归档留档，不能再改状态；请在新版本草稿上继续'),
+                { code: 'DRAFT_ARCHIVED_IMMUTABLE' as const },
+            )
+        }
 
         if (wordCount !== undefined) {
             db.prepare(`
@@ -482,6 +631,14 @@ export class DraftRepository {
         if (!meta) return
         if (meta.status === 'finalized') {
             throw new Error('已定稿正文为不可变事实；如需再编辑，请创建新草稿或处理定稿冲突')
+        }
+        // 卡 151fcb00 §3.2：定稿过的正文只读留档。归档行的正文是历史的锚点，
+        // 下游血缘记着它的哈希；改它 = 在背后把下游的依据换掉。
+        if (meta.status === 'archived') {
+            throw Object.assign(
+                new Error('这一稿已归档留档，正文不可再改；请在新版本草稿上编辑'),
+                { code: 'DRAFT_ARCHIVED_IMMUTABLE' as const },
+            )
         }
 
         ContentRepository.updateBody(meta.contentId, content)

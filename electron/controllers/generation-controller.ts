@@ -53,6 +53,10 @@ function safeErrorClassName(value: string): string {
 function classifiedErrorMessage(error: unknown): string | null {
   if (!(error instanceof Error)) return null
   if (error.message === 'SOURCE_DRAFT_CHANGED') return error.message
+  // 卡 151fcb00 §3.1（判据 3）：上游定稿后又被改过 ⇒ 下游 `commit-draft` 永远抛这个码。
+  // 它必须**原样**到 renderer，界面的「重建第 N 章起」才点得出来；压成
+  // `GENERATION_REQUEST_FAILED:Error` 就等于让作者只看到「Error」两个字。
+  if (error.message === 'GENERATION_DRAFT_SOURCE_STALE') return error.message
   return /^(?:GENERATION|ROOT_BUDGET|ARTIFACT|MAIN|CHARACTER|FINALIZED_CHARACTER|LEGACY_ROSTER)_[A-Z_]+$/u.test(error.message)
     ? error.message
     : null

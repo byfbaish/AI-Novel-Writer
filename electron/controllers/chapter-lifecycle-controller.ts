@@ -99,4 +99,21 @@ export function registerChapterLifecycleController(
     assertRequiredExpectedProjectPath(projectRoot, expectedProjectPath)
     return { success: true, operations: service.listIncomplete(projectRoot) }
   })
+
+  /**
+   * 卡 151fcb00 §3.1：上游定稿后又改过 ⇒ 下游草稿血缘永远过期时的重建出口。
+   *
+   * 入参 `(chapterNumber, expectedProjectPath, projectSession?)`，返回
+   * `ChapterRebuildResult`（`rebuildFromChapter / throughChapter / archivedDraftIds`）。
+   * 只归档第 N 章起仍在用的草稿（正文保留）；重写本身走既有批量创作通道。
+   */
+  register('chapter:rebuild-from', async (
+    _event,
+    chapterNumber: number,
+    expectedProjectPath: string,
+    projectRoot: string,
+  ) => {
+    assertRequiredExpectedProjectPath(projectRoot, expectedProjectPath)
+    return service.rebuildFrom(chapterNumber)
+  })
 }

@@ -1,5 +1,6 @@
 import { getProjectDb } from '../database'
 import { invalidateContinuityProjectionFrom } from './summary-repository'
+import { DraftRepository } from './draft-repository'
 import type {
   ChapterDeletionOperation,
   ChapterDeletionProjectionStatus,
@@ -179,6 +180,12 @@ function deleteChapterFacts(
  * - 连续性投影自该章起失效（`invalidateContinuityProjectionFrom`）
  *
  * 正文实体稿与知识库文档由 service 的投影清理统一处理（与删除同一条路）。
+ *
+ * 卡 151fcb00 §3.2（新产品规则，2026-12-01）：退回**不再复用同一条正文**。
+ * 定稿过的 `contents` 行是下游血缘的锚点（`source_dependencies` 冻结的是它的哈希），
+ * 过去把 status 改回 'revised' 让作者原地改，改完重新定稿又把 body 写回同一行 ——
+ * 于是下游永远「依据已变」，且原始正文再也找不回来（实机 live-run-1130 第 6 章）。
+ * 现在：旧行归档（正文与 id 永久冻结），另起 `version=max+1` 的新行让作者改。
  */
 function revertChapterFacts(
   db: ReturnType<typeof requireDatabase>,
@@ -192,8 +199,8 @@ function revertChapterFacts(
   db.prepare('DELETE FROM summary_snapshots WHERE draft_id = ?').run(target.id)
   db.prepare('DELETE FROM resource_movements WHERE chapter_number = ?').run(target.chapter_number)
   db.prepare('DELETE FROM finalization_outbox WHERE draft_id = ?').run(target.id)
-  // 状态回到「已修订待定稿」：正文还在，作者可以继续改，改完重新定稿会重建收据。
-  db.prepare("UPDATE drafts SET status = 'revised', updated_at = datetime('now') WHERE id = ?").run(target.id)
+  // 旧行归档 + 新版本行承接正文：作者改的是新行，旧 id 的正文往后只读。
+  DraftRepository.forkVersion({ draftId: target.id, status: 'revised' }, db)
 }
 
 function rowToOperation(row: ChapterDeletionRow): ChapterDeletionOperation {

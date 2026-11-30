@@ -196,7 +196,13 @@ describe('chapter lifecycle deletion IPC', () => {
     }
     expect(result.success).toBe(true)
     expect(result.committed).toBe(true)
-    expect(DraftRepository.getMeta(restoredId)!.status).toBe('revised')
+    expect(DraftRepository.getMeta(restoredId)!.status).toBe('archived')
+    // 退回后同章必须出现 v2 承接行：正文与旧行一致、状态回到「已修订待定稿」（卡 151fcb00 §3.2）
+    expect(getProjectDb()!.prepare(
+      'SELECT d.version AS version, d.status AS status, c.body AS body'
+        + ' FROM drafts d JOIN contents c ON c.id = d.content_id'
+        + ' WHERE d.chapter_number = 1 AND d.version = (SELECT version + 1 FROM drafts WHERE id = ?)',
+    ).get(restoredId)).toEqual({ version: 2, status: 'revised', body: DraftRepository.getFull(restoredId)!.content })
     expect(getProjectDb()!.prepare('SELECT COUNT(*) FROM finalization_outbox WHERE draft_id=?').pluck().get(restoredId)).toBe(0)
     // 陈旧收据已被作废并重新登记（同 draft 只有一条，且不再是那条旧的）
     const operations = getProjectDb()!.prepare(
@@ -237,7 +243,13 @@ describe('chapter lifecycle deletion IPC', () => {
     // 放开后：中间章退回成功，正文保留
     expect(result.success).toBe(true)
     expect(result.committed).toBe(true)
-    expect(DraftRepository.getMeta(draftId)!.status).toBe('revised')
+    expect(DraftRepository.getMeta(draftId)!.status).toBe('archived')
+    // 退回后同章必须出现 v2 承接行：正文与旧行一致、状态回到「已修订待定稿」（卡 151fcb00 §3.2）
+    expect(getProjectDb()!.prepare(
+      'SELECT d.version AS version, d.status AS status, c.body AS body'
+        + ' FROM drafts d JOIN contents c ON c.id = d.content_id'
+        + ' WHERE d.chapter_number = 1 AND d.version = (SELECT version + 1 FROM drafts WHERE id = ?)',
+    ).get(draftId)).toEqual({ version: 2, status: 'revised', body: DraftRepository.getFull(draftId)!.content })
     expect(DraftRepository.getFull(draftId)!.content).toBe('目标章节独有关键字')
 
     // 关键：失效必须被**显式标记**（generation +1、水位落到第 1 章），
@@ -312,7 +324,13 @@ describe('chapter lifecycle deletion IPC', () => {
     const draft = DraftRepository.getFull(draftId)
     expect(draft).not.toBeNull()
     expect(draft!.content).toBe('目标章节独有关键字')
-    expect(DraftRepository.getMeta(draftId)!.status).toBe('revised')
+    expect(DraftRepository.getMeta(draftId)!.status).toBe('archived')
+    // 退回后同章必须出现 v2 承接行：正文与旧行一致、状态回到「已修订待定稿」（卡 151fcb00 §3.2）
+    expect(getProjectDb()!.prepare(
+      'SELECT d.version AS version, d.status AS status, c.body AS body'
+        + ' FROM drafts d JOIN contents c ON c.id = d.content_id'
+        + ' WHERE d.chapter_number = 1 AND d.version = (SELECT version + 1 FROM drafts WHERE id = ?)',
+    ).get(draftId)).toEqual({ version: 2, status: 'revised', body: DraftRepository.getFull(draftId)!.content })
 
     // 定稿事实与它的派生必须一并失效
     expect(getProjectDb()!.prepare('SELECT COUNT(*) FROM finalization_outbox WHERE draft_id=?').pluck().get(draftId)).toBe(0)
@@ -817,6 +835,12 @@ describe('chapter lifecycle deletion IPC', () => {
     // 报的必须是「语义不一致」，不是「只有定稿章才能删」—— 后者说明它根本没读到那条收据
     expect(deleted.error).toContain('「退回草稿」收据')
     expect(DraftRepository.getFull(draftId)!.content).toBe('目标章节独有关键字')
-    expect(DraftRepository.getMeta(draftId)!.status).toBe('revised')
+    expect(DraftRepository.getMeta(draftId)!.status).toBe('archived')
+    // 退回后同章必须出现 v2 承接行：正文与旧行一致、状态回到「已修订待定稿」（卡 151fcb00 §3.2）
+    expect(getProjectDb()!.prepare(
+      'SELECT d.version AS version, d.status AS status, c.body AS body'
+        + ' FROM drafts d JOIN contents c ON c.id = d.content_id'
+        + ' WHERE d.chapter_number = 1 AND d.version = (SELECT version + 1 FROM drafts WHERE id = ?)',
+    ).get(draftId)).toEqual({ version: 2, status: 'revised', body: DraftRepository.getFull(draftId)!.content })
   })
 })
