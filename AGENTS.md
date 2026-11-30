@@ -58,3 +58,4 @@ node scripts/check-doc-placement.mjs --status-of "期 2"   # 收口：把写着�
 | 加列 / 迁移 / 查库 | `notes/data-and-schema.md` · `notes/upstream-invalidation.md` §5（两处黑名单） |
 | 找接下来做什么 | [`plans/prompt-assembly-backlog.md`](docs/plans/prompt-assembly-backlog.md) 顶部优先级表 |
 | 把活派给外部 agent | [`worktree-parallel.md`](docs/agents/worktree-parallel.md) + `docs/agents/{copilot,workbuddy,doubao,task-board}-channel.md`；任务书里写明**不用交互式提问**，卡点走 relay 投 `bridge\to-owner`；状态靠 relay 推送，**不起轮询监督任务** |
+| 干活时发现 bug / 想顺手修 | 先登记看板卡（走 `task-board` 通道），统一改，不就地动手；主人说「现在修」才改。**归属**：上游 DS-Bot 的缺陷提 issue；AI-Writer 缺陷不向上游提报，fork 内自修 |
