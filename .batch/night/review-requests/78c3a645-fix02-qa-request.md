@@ -5,7 +5,7 @@ To: QA · AI writer项目组 · 群分身
 
 卡：`78c3a645`（C4 界面层一次性换壳）｜轮次：补正 02
 槽位：`C:\develop\workspace\AI-writer\wt-c4`｜分支 `card/c4-ui-rd-swap`｜HEAD 仍 `0fb7a5ecf`（外派不 commit）
-派单件（执行方依据）：`.batch/night/cards/78c3a645-fix02-assert-collisions.md`（157 行／14,285 B／sha256 前 16 `b314185fbdefcdd5`）
+派单件（执行方依据）：`.batch/night/cards/78c3a645-fix02-assert-collisions.md`（现行版信号路径已更正为 relay watch 目录＋§9 旁挂 BUG 卡；投出施工版 v1＝157 行／14,285 B／sha256 前 16 `b314185fbdefcdd5`，留档于 `f6f59b80a`）
 分类件（判据来源）：`.batch/night/reports/c4-assert-collisions-20261129.md`（倒产品码 25／留红 15／报主人 2）
 前置：补正 01 已复判 PASS（判据 5、7），判词 `591472704`。**判据 1–4、6 不重开。**
 
@@ -44,7 +44,7 @@ src/components/panels/sidebar/__tests__/HomeSidebarPanel.recent-removal.browser.
 
 ## 已知边界（不判不合格）
 
-- 15 条留红（文案体系）与 2 条报主人（`ReviewReport.confirmation:338/:405` 按钮不可点）不在本轮范围。
+- 15 条留红（文案体系）与 2 条报主人（`ReviewReport.confirmation:338/:405` 按钮不可点）不在本轮范围；后者已单开 BUG 卡 `d7760818-70ff-476d-8664-fbee26cde6d9`（tag BUG/C4，todo），**不阻断本卡、不进实机前置**，本卡不动它的实现。
 - 31 条颜色白名单是过渡态；全仓字面量 0 归删旧壳卡。
 - `tasklist` 里旧 `electron.exe` 实例非本次产物。
 
