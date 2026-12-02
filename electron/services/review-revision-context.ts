@@ -5,6 +5,7 @@ import type { PrepareReviewRevisionRequest, ReviewMaterialIdentity, ReviewRevisi
 import { parseHumanConfirmedReviewSnapshot, serializeHumanConfirmedReviewSnapshot } from '../../src/shared/human-confirmed-review'
 import { freezeChapterGoals } from '../../src/shared/chapter-goal-review'
 import { findBlueprintContinuityRisks } from '../../src/shared/consistency-preflight'
+import { findObjectStateConflicts } from '../../src/shared/object-state-consistency'
 import { formatCharacterStateLines } from '../../src/shared/character-state-lines'
 import { formatStoryDayAnchorLines } from '../../src/shared/story-day-anchor'
 import { ProjectCoreRepository } from '../repositories/project-core-repository'
@@ -159,6 +160,22 @@ export function captureReviewRevisionContext(db: Database.Database, request: Pre
       writingLanguage: core.writingLanguage,
       upToChapter: source.chapterNumber,
     })
+    /**
+     * CH1-K1：章内物件状态对账的 findings 与既有预检 findings **合并成同一份**，
+     * 下游仍只有 `buildReviewGenerationReport` 那一次 `mergeConsistencyFindingsIntoReview`
+     * （不新增第二个并入通道）。
+     *
+     * 为什么落在这里而不是落进 `buildReviewGenerationReport` 内部：那个函数会被
+     * `verifyM03ReviewCycle` 在**每次**新建审稿时对全库 receipt 重放，并用重建结果的哈希
+     * 与存档比对（`electron/migrations/m03-review-cycle.ts:126`、`:250-254`）。若在重建函数
+     * 里现场计算，老 receipt 的重建结果会随规则变化而变 ⇒ 全库验签失败。落在这里则
+     * findings 随 context 一起冻存，重放读的是存下来的那一份，字节不变。
+     */
+    const exemptions = ConsistencyExemptionRepository.list(db)
+    const objectStateFindings = findObjectStateConflicts(source.content, {
+      chapterNumber: source.chapterNumber,
+      exemptions,
+    })
     // W2：日序锚块。只列**已定稿且有日序**的章 —— 本章尚未定稿，所以它自己的日序
     // 只能由审稿从正文推、再和第 1 章的 t0 对齐。缺失的章显式标「缺失」，不是 0。
     const storyDayAnchors = formatStoryDayAnchorLines(
@@ -183,7 +200,14 @@ export function captureReviewRevisionContext(db: Database.Database, request: Pre
         // 接上大纲后：普通正文行完全不受影响（正则要求整行只有该标记），
         // 而写在章标题下的一行标记会直接成为该章审稿的必现项。
         [core.worldSetting, core.synopsis, ...authorCards.map(card => card.notes)]),
-      preflightFindings: currentBlueprint ? findBlueprintContinuityRisks(history.flatMap(item => item.projection ? [item.projection] : []), currentBlueprint, ConsistencyExemptionRepository.list(db)) : [],
+      preflightFindings: [
+        ...(currentBlueprint
+          ? findBlueprintContinuityRisks(
+            history.flatMap(item => item.projection ? [item.projection] : []), currentBlueprint, exemptions,
+          )
+          : []),
+        ...objectStateFindings,
+      ],
       ...(confirmation ? { confirmation } : {}), ...(recheck ? { recheck } : {}) }
   })()
 }
