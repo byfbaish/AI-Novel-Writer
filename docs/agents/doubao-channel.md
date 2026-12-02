@@ -618,3 +618,7 @@ node scripts/doubao/watchdog.mjs --task <cardId>
   无人值守时挂 `watchdog.mjs --task <id>`（§8）按三层与门自动补这一句；**它只发 nudge**，`done` / `review --pass|--rework` 仍归 Lead。
 
 **派活小表**：见 [WorkBuddy 通道](workbuddy-channel.md) §13（同一张表，两边同步）。
+
+## 交件必达（2026-12-03 主人定，缺一按未交件处理）
+
+交件必须同时做到：①落信号件 `C:\dsh-relay\signals\<doubao|workbuddy>\<卡号>.done`（首行 `@大肥鱼`、末字节 `<!-- DONE -->`）；②交件消息里 `@项目总负责人` ＋ `@大肥鱼` 明确 @ 人（没有 @ 的轮次不会被叫醒，CH1-K1 断了 4.5 小时、CH1-K2 再犯）；③报告路径＋行数／字节＋sha16 三样齐。缺任一件按未交件处理，不进验收队列。
