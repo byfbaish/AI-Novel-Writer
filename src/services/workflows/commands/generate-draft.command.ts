@@ -662,7 +662,69 @@ ${chapterTimeContinuity('en-US')}` : ''}
   return { rules, authorItems: promptLanguageText(writingLanguage, zhItems, enItems) }
 }
 
-/** 自动续写与压缩修订共用的作者资料块：本章蓝图、全局写作要求、文风、小说配置事实与章节材料。 */
+/**
+ * 【叙述语域】块（CH1-K2）：语域声明 ＋ 成对示例，中英各一份。
+ *
+ * 为什么落在材料块而不是执行合同：写进执行合同要同步改审稿侧对照表与
+ * `review-execution-contract.test.ts` 里的条款计数，属契约级改动；本卡只改「默认值」。
+ * 为什么插在【文风要求】之前：紧随其后的【文风适用边界】写着「文风仅用于选择表达方式、
+ * 无需逐条强行兑现」，语域条款排在它之后会被读成文风偏好而降权。
+ *
+ * 口径：正面声明「叙述层用当代口语底盘」，不做禁令清单（作者写年代文、冷硬派时旧式腔正当，
+ * 禁词式清单会误伤，也会把已达标的对话一起改坏）；示例只作参照，不作模板。
+ *
+ * 补正 02（主人裁定）：改前样本换成第 1 章**真实问题句**，覆盖四类真病灶
+ * （倒装后置 / 散句残缺 / 惜墨式省略 / 线性平铺）。上一版的「旧式腔」例句文青含量不足、
+ * 是网文常用句式，拿它当反面样本会让模型以为「连这种都要改」。
+ * 逐条可追溯：`review/chapter1-critique-20261202.md` 的批语条号与件内行号见测试里的简短映射。
+ */
+const PROSE_REGISTER_BLOCK_ZH = `【叙述语域】
+本作叙述层以当代口语为基准：写眼前正在发生的事，用听一遍就懂的说法，把事讲清即算达标，讲好故事优先于句式与词汇。旧式书面腔与旧译腔的句式不作参照。下列示例是参照，不是模板，左边是原句，右边是应有的写法：
+- 原句（后置）「黄的。」→ 改法「碗是黄的。」
+- 原句（后置）「火苗他没往上递。」→ 改法「他没把火苗往上递。」
+- 原句（散句）「指缝里的锈蹭在袋面上，一道一道。」→ 改法「指缝里的铁锈在袋子上蹭出一道一道的痕迹。」
+- 原句（散句）「指腹上留了一层红」「没抹净」→ 改法「指腹上留了一层红，没抹净。」
+- 原句（省略）「怕割手。」→ 改法「他怕割手。」
+- 原句（平铺）「拎秤那只手把秤钩捏得死紧，钩尖在掌心里硌出一道印，硌完了才松开。」→ 改法「拎秤的手攥紧秤钩，钩尖硌着掌心，许久才松开，留下一道印。」
+
+`
+
+const PROSE_REGISTER_BLOCK_EN = `[Narrative register]
+The narrative layer uses the same contemporary spoken baseline as the dialogue: write what is happening now, in wording a listener understands the first time, and count the passage as clear once the event has landed. Telling the story well comes before sentence shape and vocabulary. Old-fashioned literary or translation-style phrasing is not the reference. The pairs below are reference points, not templates; left is the original line, right is how it should read:
+- Original (postposed) "Yellow." → Fix: "The bowl was yellow."
+- Original (postposed) "The flame, he did not pass up." → Fix: "He did not pass the flame up."
+- Original (fragmented) "Rust from between his fingers smeared on the bag, one streak after another." → Fix: "The rust between his fingers left streak after streak across the bag."
+- Original (fragmented) "A layer of red stayed on his fingertip." "Not wiped off." → Fix: "A layer of red stayed on his fingertip, not wiped off."
+- Original (elliptical) "Afraid of cutting his hand." → Fix: "He was afraid of cutting his hand."
+- Original (flat sequence) "The hand on the scale squeezed the hook dead tight, the tip pressed a mark into his palm, and only then did he let go." → Fix: "The hand on the scale tightened around the hook, the tip pressing into his palm; he let go only much later, leaving a mark."
+
+`
+
+/**
+ * 首稿请求的语域注入（补正 01）：把**同一份**语域块按「全局写作要求之后、文风要求之前」
+ * 的语序接进模板渲染结果。
+ *
+ * 首稿不走 `draftAuthorMaterialBlock`（那条只服务续写 / 压缩），文风段来自模板正文，
+ * 所以只能在组装处按同一语序插入：优先插在文风块头之前，其次插在文风边界块头之前；
+ * 作者改写过模板、两处块头都没有时，退化为接在模板段末尾——块仍在请求里，只降序不丢块。
+ * 模板哪天自己带上【叙述语域】，这里直接返回原文，不会重复装载。
+ */
+function injectProseRegisterIntoInitialPrompt(writingLanguage: WritingLanguage, prompt: string): string {
+  const heading = promptLanguageText(writingLanguage, '【叙述语域】', '[Narrative register]')
+  if (prompt.includes(heading)) return prompt
+  const block = promptLanguageText(writingLanguage, PROSE_REGISTER_BLOCK_ZH, PROSE_REGISTER_BLOCK_EN)
+  const styleHeadings = writingLanguage === 'en-US'
+    ? ['[Writing style]', '[Writing-style applicability]']
+    : ['【文风要求（如有）】', '【文风要求】', '【文风适用边界】']
+  const insertAt = styleHeadings
+    .map(styleHeading => prompt.indexOf(styleHeading))
+    .filter(index => index >= 0)
+    .sort((left, right) => left - right)[0]
+  if (insertAt === undefined) return `${prompt}\n\n${block.trimEnd()}`
+  return `${prompt.slice(0, insertAt)}${block}${prompt.slice(insertAt)}`
+}
+
+/** 自动续写与压缩修订共用的作者资料块：本章蓝图、全局写作要求、叙述语域、文风、小说配置事实与章节材料。 */
 function draftAuthorMaterialBlock(writingLanguage: WritingLanguage, material: {
   chapterInfo: WriterChapterInfo
   globalGuidance: string
@@ -711,7 +773,7 @@ ${blueprintJson}
 【全局写作要求】
 ${material.globalGuidance}
 
-【文风要求】
+${PROSE_REGISTER_BLOCK_ZH}【文风要求】
 ${material.writingStyle || '（无）'}
 
 【文风适用边界】
@@ -730,7 +792,7 @@ ${blueprintJson}
 [Project-wide writing guidance]
 ${material.globalGuidance}
 
-[Writing style]
+${PROSE_REGISTER_BLOCK_EN}[Writing style]
 ${material.writingStyle || '(none)'}
 
 [Writing-style applicability]
@@ -1249,8 +1311,10 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
     // 材料内容一字不改，续写 / 压缩仍走 `chapterMaterials.text`（整包，含该块）。
     // 依据与改动范围见 docs/design/prompt/chapter-prompt-block-ordering-design.md 第 3 节 B1。
     // 2026-11-08：六项顺序不动，只在末尾（篇幅合同之后）追加显式任务锚点。
+    // 2026-12-03（补正 01）：语域块也要进首稿——首稿是最需要定档位的地方，
+    // 而它不走 `draftAuthorMaterialBlock`。这里在模板渲染结果上按同一语序插入。
     const composeInitialPrompt = (reconciliationBlock: string) => [chapterMaterials.textWithoutPredecessor,
-      promptBuilder.build(), reconciliationBlock, authorItemsFallback, chapterMaterials.predecessorBlock,
+      injectProseRegisterIntoInitialPrompt(writingLanguage, promptBuilder.build()), reconciliationBlock, authorItemsFallback, chapterMaterials.predecessorBlock,
       chapterLengthContract, chapterTaskAnchor]
       .filter(Boolean)
       .join('\n\n')

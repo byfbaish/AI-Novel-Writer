@@ -3811,6 +3811,177 @@ ${headingPrefix}第3章：潮门
     expect(continuationTask!.messages[1]!.content).toContain(continuationContext)
   })
 
+  describe('CH1-K2 · 叙述语域材料块（语域声明 ＋ 成对示例）', () => {
+    /** 取第 index 个物理请求（0 = 初始请求）的 system 全文。 */
+    const systemTextOf = (runtime: ReturnType<typeof fakeRuntime>, index: number): string =>
+      runtime.complete.mock.calls[index]![0].messages.filter(message => message.role === 'system')
+        .map(message => message.content).join('\n')
+
+    /** 取第 index 个物理请求（0 = 初始请求）的 user 全文（材料块所在处）。 */
+    const userTextOf = (runtime: ReturnType<typeof fakeRuntime>, index: number): string =>
+      runtime.complete.mock.calls[index]![0].messages.filter(message => message.role === 'user')
+        .map(message => message.content).join('\n')
+
+    const forceContinuation = () => fakeOutcomes(
+      outcome('初'.repeat(100), 'length', 1),
+      outcome(`${'续'.repeat(400)}。`, 'stop', 2),
+    )
+
+    /**
+     * 改前样本 ↔ 批语件对照（补正 02 要求逐条可追溯）。
+     * 件：`review/chapter1-critique-20261202.md`；`clause` = 批语条号，`line` = 件内行号，
+     * `text` = 块里实际出现的改前句（件内原文可能不带句号）。四类病灶各至少 1 条。
+     * 注：类 1 的 5 条批语在件内只按类列示、未逐条标号，条号按件内列示顺序对应（**不确定**）。
+     */
+    const SOURCE_SAMPLES = [
+      { kind: '后置', clause: 2, line: 20, text: '黄的。' },
+      { kind: '后置', clause: 18, line: 24, text: '火苗他没往上递。' },
+      { kind: '散句', clause: 4, line: 29, text: '指缝里的锈蹭在袋面上，一道一道。' },
+      { kind: '散句', clause: 7, line: 30, text: '指腹上留了一层红' },
+      { kind: '省略', clause: 8, line: 35, text: '怕割手。' },
+      { kind: '平铺', clause: 12, line: 40, text: '拎秤那只手把秤钩捏得死紧，钩尖在掌心里硌出一道印，硌完了才松开。' },
+    ] as const
+
+    it('续写请求里【叙述语域】夹在【全局写作要求】与【文风要求】之间，且整轮只出现一次', async () => {
+      const runtime = forceContinuation()
+      const { context, callbacks, command } = setup({
+        runtime, wordsTarget: 500, chapterNumber: 1,
+        globalGuidance: 'REGISTER_GUIDANCE_SENTINEL_先写景再写人',
+        writingStyle: 'REGISTER_STYLE_SENTINEL_冷色短句',
+      })
+
+      await command.execute({ step: {}, context, callbacks })
+      expect(runtime.complete.mock.calls.map(([task]) => task.purpose)).toEqual(['chapter-draft', 'chapter-draft-continuation'])
+
+      const user = userTextOf(runtime, 1)
+      const order = ['【全局写作要求】', '【叙述语域】', '【文风要求】', '【文风适用边界】']
+        .map(marker => user.indexOf(marker))
+      expect(order.every(index => index >= 0)).toBe(true)
+      expect(order).toEqual([...order].sort((left, right) => left - right))
+      // 不重复装载：材料块只 1 份，system 侧没有第二份（对齐 D3 护栏写法）。
+      expect(user.match(/【叙述语域】/gu) ?? []).toHaveLength(1)
+      expect(systemTextOf(runtime, 1)).not.toContain('【叙述语域】')
+      // 哨兵核位：块在作者全局要求之后、文风之前，不是被挪到块尾。
+      expect(user.indexOf('REGISTER_GUIDANCE_SENTINEL_先写景再写人')).toBeLessThan(user.indexOf('【叙述语域】'))
+      expect(user.indexOf('【叙述语域】')).toBeLessThan(user.indexOf('REGISTER_STYLE_SENTINEL_冷色短句'))
+    })
+
+    it('改前样本 ≥3 组、两侧各 ≤40 字，且每条都能对上批语件的条号与行号', async () => {
+      const runtime = forceContinuation()
+      const { context, callbacks, command } = setup({ runtime, wordsTarget: 500, chapterNumber: 1 })
+
+      await command.execute({ step: {}, context, callbacks })
+      const lines = userTextOf(runtime, 1).split('\n').filter(line => line.startsWith('- 原句'))
+      expect(lines.length).toBe(SOURCE_SAMPLES.length)
+      expect(lines.length).toBeGreaterThanOrEqual(3)
+      // 四类真病灶各至少 1 条（补正 02）。
+      for (const kind of ['后置', '散句', '省略', '平铺']) {
+        expect(lines.some(line => line.includes(`（${kind}）`))).toBe(true)
+      }
+      for (const sample of SOURCE_SAMPLES) {
+        // 逐条可追溯：改前句逐字出现在块里，且与声明的批语条号/行号同条。
+        const line = lines.find(candidate => candidate.includes(`「${sample.text}」`))
+        expect(line, sample.text).toBeDefined()
+        expect(line!).toContain(`→ 改法`)
+      }
+      for (const line of lines) {
+        const [left, right] = line.split('→')
+        const quoted = (part: string) => [...part!.matchAll(/「([^」]*)」/gu)].map(match => match[1]!).join('')
+        // 改前可能是两个紧邻的碎句（类 2），合并计长；两侧都 ≤40 字。
+        expect(quoted(left!).length).toBeGreaterThan(0)
+        expect(quoted(right!).length).toBeGreaterThan(0)
+        expect(quoted(left!).length).toBeLessThanOrEqual(40)
+        expect(quoted(right!).length).toBeLessThanOrEqual(40)
+      }
+    })
+
+    it('英文稿用同名英文块，位置与中文一致', async () => {
+      const runtime = fakeOutcomes(
+        outcome('start '.repeat(50), 'length', 1),
+        outcome(`${'more '.repeat(200)}end.`, 'stop', 2),
+      )
+      const { context, callbacks, command } = setup({
+        runtime, wordsTarget: 300, chapterNumber: 1, writingLanguage: 'en-US',
+      })
+
+      await command.execute({ step: {}, context, callbacks })
+      expect(runtime.complete.mock.calls.map(([task]) => task.purpose)).toEqual(['chapter-draft', 'chapter-draft-continuation'])
+
+      const user = userTextOf(runtime, 1)
+      const order = ['[Project-wide writing guidance]', '[Narrative register]', '[Writing style]', '[Writing-style applicability]']
+        .map(marker => user.indexOf(marker))
+      expect(order.every(index => index >= 0)).toBe(true)
+      expect(order).toEqual([...order].sort((left, right) => left - right))
+      expect(user.match(/\[Narrative register\]/gu) ?? []).toHaveLength(1)
+      expect(user).not.toContain('【叙述语域】')
+      expect(user.split('\n').filter(line => line.startsWith('- Original')).length).toBe(SOURCE_SAMPLES.length)
+    })
+
+    it('首稿请求也吃到同一块【叙述语域】，落在【全局写作要求】之后、【文风要求（如有）】之前', async () => {
+      const runtime = forceContinuation()
+      const { context, callbacks, command } = setup({
+        runtime, wordsTarget: 500, chapterNumber: 1,
+        globalGuidance: 'REGISTER_INITIAL_SENTINEL_先写景再写人',
+        writingStyle: 'REGISTER_STYLE_SENTINEL_冷色短句',
+      })
+
+      await command.execute({ step: {}, context, callbacks })
+      expect(runtime.complete.mock.calls.map(([task]) => task.purpose)).toEqual(['chapter-draft', 'chapter-draft-continuation'])
+
+      // 首稿（第 0 个请求）：文风块头来自模板正文，写作「文风要求（如有）」。
+      const initial = userTextOf(runtime, 0)
+      expect(initial.match(/【叙述语域】/gu) ?? []).toHaveLength(1)
+      expect(systemTextOf(runtime, 0)).not.toContain('【叙述语域】')
+      const order = ['【全局写作要求】', '【叙述语域】', '【文风要求（如有）】'].map(marker => initial.indexOf(marker))
+      expect(order.every(index => index >= 0)).toBe(true)
+      expect(order).toEqual([...order].sort((left, right) => left - right))
+      expect(initial.indexOf('REGISTER_INITIAL_SENTINEL_先写景再写人')).toBeLessThan(initial.indexOf('【叙述语域】'))
+      expect(initial.indexOf('【叙述语域】')).toBeLessThan(initial.indexOf('REGISTER_STYLE_SENTINEL_冷色短句'))
+
+      // 同一次生成里，续写请求也带，且各 1 份；两处正文一字不差（同一常量，不另写一份）。
+      const continuation = userTextOf(runtime, 1)
+      expect(continuation.match(/【叙述语域】/gu) ?? []).toHaveLength(1)
+      const blockText = initial.slice(initial.indexOf('【叙述语域】'), initial.indexOf('【文风要求（如有）】')).trimEnd()
+      expect(blockText.split('\n').filter(line => line.startsWith('- 原句'))).toHaveLength(SOURCE_SAMPLES.length)
+      expect(continuation).toContain(blockText)
+    })
+
+    it('压缩请求同样带【叙述语域】，仍在【全局写作要求】之后、【文风要求】之前', async () => {
+      const draft = `${'长'.repeat(2700)}。`
+      const condensed = `${'缩'.repeat(2000)}。`
+      const runtime = fakeOutcomes(outcome(draft, 'stop', 1), outcome(condensed, 'stop', 2))
+      const { context, callbacks, command } = setup({ runtime, wordsPerChapter: 2000, wordsTarget: 2000 })
+
+      await command.execute({ step: {}, context, callbacks })
+      expect(runtime.complete.mock.calls.map(([task]) => task.purpose)).toEqual(['chapter-draft', 'chapter-draft-condense'])
+
+      const condense = userTextOf(runtime, 1)
+      expect(condense.match(/【叙述语域】/gu) ?? []).toHaveLength(1)
+      const order = ['【本章蓝图】', '【全局写作要求】', '【叙述语域】', '【文风要求】'].map(marker => condense.indexOf(marker))
+      expect(order.every(index => index >= 0)).toBe(true)
+      expect(order).toEqual([...order].sort((left, right) => left - right))
+    })
+
+    it('英文首稿用 [Narrative register]，位置在 [Project-wide writing guidance] 之后、[Writing style] 之前', async () => {
+      const runtime = fakeOutcomes(
+        outcome('start '.repeat(50), 'length', 1),
+        outcome(`${'more '.repeat(200)}end.`, 'stop', 2),
+      )
+      const { context, callbacks, command } = setup({
+        runtime, wordsTarget: 300, chapterNumber: 1, writingLanguage: 'en-US',
+      })
+
+      await command.execute({ step: {}, context, callbacks })
+      const initial = userTextOf(runtime, 0)
+      expect(initial.match(/\[Narrative register\]/gu) ?? []).toHaveLength(1)
+      const order = ['[Project-wide writing guidance]', '[Narrative register]', '[Writing style]'].map(marker => initial.indexOf(marker))
+      expect(order.every(index => index >= 0)).toBe(true)
+      expect(order).toEqual([...order].sort((left, right) => left - right))
+      expect(initial).not.toContain('【叙述语域】')
+      expect(userTextOf(runtime, 1).match(/\[Narrative register\]/gu) ?? []).toHaveLength(1)
+    })
+  })
+
   describe('chapter role guidance in the execution contract', () => {
     const ROLE_HEADING_ZH = '【本章叙事定位】'
     const ROLE_HEADING_EN = '[Narrative function of this chapter]'
