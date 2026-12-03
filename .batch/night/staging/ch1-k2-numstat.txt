@@ -1,0 +1,19 @@
+=== git diff --stat ===
+ .../__tests__/generate-draft.command.test.ts       | 142 +++++++++++++++++++++
+ .../workflows/commands/generate-draft.command.ts   |  64 +++++++++-
+ 2 files changed, 202 insertions(+), 4 deletions(-)
+
+=== git diff --numstat ===
+142	0	src/services/workflows/commands/__tests__/generate-draft.command.test.ts
+60	4	src/services/workflows/commands/generate-draft.command.ts
+
+=== git status --porcelain ===
+ M src/services/workflows/commands/__tests__/generate-draft.command.test.ts
+ M src/services/workflows/commands/generate-draft.command.ts
+?? .batch/night/staging/ch1-k2-numstat.txt
+?? .batch/night/staging/ch1-k2-report.md
+（上两行 ?? 是任务书 §5 指定的交付物本身，不计入代码改面）
+
+=== baseline ===
+branch: card/ch1-k2-register
+HEAD at start: c2f555668（本轮未产生新提交）
