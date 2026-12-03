@@ -672,23 +672,31 @@ ${chapterTimeContinuity('en-US')}` : ''}
  *
  * 口径：正面声明「叙述层用当代口语底盘」，不做禁令清单（作者写年代文、冷硬派时旧式腔正当，
  * 禁词式清单会误伤，也会把已达标的对话一起改坏）；示例只作参照，不作模板。
- * 示例全部自造句，不引任何外部作品原文。
+ *
+ * 补正 02（主人裁定）：改前样本换成第 1 章**真实问题句**，覆盖四类真病灶
+ * （倒装后置 / 散句残缺 / 惜墨式省略 / 线性平铺）。上一版的「旧式腔」例句文青含量不足、
+ * 是网文常用句式，拿它当反面样本会让模型以为「连这种都要改」。
+ * 逐条可追溯：`review/chapter1-critique-20261202.md` 的批语条号与件内行号见测试里的简短映射。
  */
 const PROSE_REGISTER_BLOCK_ZH = `【叙述语域】
-本作叙述层以当代口语为基准：写眼前正在发生的事，用听一遍就懂的说法，把事讲清即算达标，讲好故事优先于句式与词汇。旧式书面腔与旧译腔的句式不作参照。下列示例是参照，不是模板，同一句意思左右两写：
-- 旧式「他心下暗道，此事恐有蹊跷。」→ 本作「他心里琢磨，这事有点不对。」
-- 旧式「那汉子将碗重重顿于案上，怒目而视。」→ 本作「那人把碗往桌上一墩，瞪着他。」
-- 旧式「夜风拂过，送来阵阵凉意，他不禁打了个寒噤。」→ 本作「夜风一吹，他冷得缩了缩脖子。」
-- 旧式「她眸中含着一层薄薄的水光，欲言又止。」→ 本作「她眼睛湿了，张了张嘴，没出声。」
+本作叙述层以当代口语为基准：写眼前正在发生的事，用听一遍就懂的说法，把事讲清即算达标，讲好故事优先于句式与词汇。旧式书面腔与旧译腔的句式不作参照。下列示例是参照，不是模板，左边是原句，右边是应有的写法：
+- 原句（后置）「黄的。」→ 改法「碗是黄的。」
+- 原句（后置）「火苗他没往上递。」→ 改法「他没把火苗往上递。」
+- 原句（散句）「指缝里的锈蹭在袋面上，一道一道。」→ 改法「指缝里的铁锈在袋子上蹭出一道一道的痕迹。」
+- 原句（散句）「指腹上留了一层红」「没抹净」→ 改法「指腹上留了一层红，没抹净。」
+- 原句（省略）「怕割手。」→ 改法「他怕割手。」
+- 原句（平铺）「拎秤那只手把秤钩捏得死紧，钩尖在掌心里硌出一道印，硌完了才松开。」→ 改法「拎秤的手攥紧秤钩，钩尖硌着掌心，许久才松开，留下一道印。」
 
 `
 
 const PROSE_REGISTER_BLOCK_EN = `[Narrative register]
-The narrative layer uses the same contemporary spoken baseline as the dialogue: write what is happening now, in wording a listener understands the first time, and count the passage as clear once the event has landed. Telling the story well comes before sentence shape and vocabulary. Old-fashioned literary or translation-style phrasing is not the reference. The pairs below are reference points, not templates; each pair says the same thing twice:
-- Old style: "He mused inwardly that some hidden turn must lie here." → This book: "He thought it over — something was off."
-- Old style: "The fellow set the bowl down hard upon the table and glared." → This book: "The man thumped the bowl on the table and stared at him."
-- Old style: "Night wind swept past, bearing a chill, and he could not help but shiver." → This book: "The night wind picked up and he hunched his neck against the cold."
-- Old style: "Her eyes held a thin film of moisture; she would speak and did not." → This book: "Her eyes went wet. She opened her mouth and said nothing."
+The narrative layer uses the same contemporary spoken baseline as the dialogue: write what is happening now, in wording a listener understands the first time, and count the passage as clear once the event has landed. Telling the story well comes before sentence shape and vocabulary. Old-fashioned literary or translation-style phrasing is not the reference. The pairs below are reference points, not templates; left is the original line, right is how it should read:
+- Original (postposed) "Yellow." → Fix: "The bowl was yellow."
+- Original (postposed) "The flame, he did not pass up." → Fix: "He did not pass the flame up."
+- Original (fragmented) "Rust from between his fingers smeared on the bag, one streak after another." → Fix: "The rust between his fingers left streak after streak across the bag."
+- Original (fragmented) "A layer of red stayed on his fingertip." "Not wiped off." → Fix: "A layer of red stayed on his fingertip, not wiped off."
+- Original (elliptical) "Afraid of cutting his hand." → Fix: "He was afraid of cutting his hand."
+- Original (flat sequence) "The hand on the scale squeezed the hook dead tight, the tip pressed a mark into his palm, and only then did he let go." → Fix: "The hand on the scale tightened around the hook, the tip pressing into his palm; he let go only much later, leaving a mark."
 
 `
 
