@@ -255,4 +255,25 @@ if (!name || name === "自动" || name === "auto") return "";
 - 未 commit、未 push、未改产品代码、未改宿主配置；未触碰 `live-run-1130`。
 - 本轮新增只有：1204 库内 `drafts` 1 行、`contents` 1 行、`generation_runs/attempts` 若干行；工作区 `develop/.runtime/` 下的对照副本与驱动脚本（gitignored）。
 
+## 十四、第 5 次：同配置重跑第 1 章 → draft v2（2026-12-05 19:59–20:01）
+
+按 12-05 指令「再跑一次第 1 章、同配置同档」，**新开 run、不覆盖 v1**（v1 留作对照基线），仍只写第 1 章、不加批量。
+
+| 项 | 读数 |
+|---|---|
+| 时刻 | 19:59:07 开始创作 → 19:59:24 短细纲 → 20:01:19 初稿（1,849 字）→ 20:01:53 完成 |
+| run | `7da17b4f-401c-4653-a8a1-0ae5b5ca3c64`，`status=completed` |
+| draft | `id=9`／`chapter_number=1`／**`version=2`**／`status=draft`／`source=write`／`word_count=2413`／`content_id=10` |
+| 正文 | `contents.id=10`，**3,076 字符**（汉字 2,405）；落盘副本 `develop/.runtime/ch1-1204-v2.txt`（8,842 B／sha16 `bd5f38de2fa4cb98`） |
+| v1 | **保留未动**：`drafts.id=8`／`v1`／2,465 字／`contents.id=9` |
+| 模型 | `9b8f2980-199a-425c-ae81-7ef3897bab19`／`group/ai-novel` |
+| 三段耗时 | 短细纲 22.997s／正文 91.560s／续写 27.117s |
+| 续写 | 触发 1 次（1,849 → 2,413 字） |
+| 压缩 | 未触发 |
+| 插件版本 | `doubao.mjs` sha256 `d35b2c946b11d6fae2f7dd0dba42cd5c6a0a9e61b096d3f511a3f5135974f2a6`，mtime `2026-12-04 23:49:44`，`:497` 规则已改为 `const target = (!name || name === "自动" || name === "auto") ? "高" : name`（不再跳过，改为按默认档「高」落）；Magpie `0.1.5549`（pid 34200，started `2026-12-05 00:28:26`）；仓库起点仍 `4892fedbf` |
+
+**接缝重复是否复现（只读自查，供双通道机检对账）**：接缝偏移 = 2,325（初稿 2,325 字 + `\n\n` + 续写 749 字 = 3,076）；跨接缝段落级最长逐字重合 **0 处 ≥10 字**（v1 为 17 字一处）。即**本次未复现 v1 的 17 字原句重复**，仍需机检判语义层。
+
+环境：本项目 electron 残留 **0**（总数 5＝dsh-pet）、9222／5180 无监听；未 commit、未 push、未改产品代码、未动 `live-run-1130`。
+
 <!-- DONE -->
