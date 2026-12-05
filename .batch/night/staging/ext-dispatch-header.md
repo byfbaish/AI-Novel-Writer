@@ -61,7 +61,9 @@ To: 大肥鱼@主身
 **叫醒只靠 relay watch（2026-12-06 主人令：不许另设轮询／看护）**
 
 - **报告落点＝被 relay watch 的目录里的一个文件**：豆包通道 `C:\dsh-relay\signals\doubao\<卡号>-report.md`；WorkBuddy 通道 `C:\dsh-relay\signals\workbuddy\<卡号>-report.md`。
-- 对执行方只要求一件事：**写完这个文件即止**。写文件是它能做的，**不是通知动作**——不需要它 @ 任何人、不需要它调任何接口。
+- **文件正文首行必须写半角 `@<联系人>`**（豆包写 `@豆包联络人`，WorkBuddy 写 `@workbuddy联络人`）——relay 的 `NO_MENTION` 判据认这一行，没有它就拒收（12-06 实测：不带 @ → `watch-reject reason=NO_MENTION`，件留原地；带 @ → 20 秒内 `deliver-file` 投出）。
+  - 注意区分：**这是报告文件的首行**，不是让它在会话里 @ 人。会话里 @ 人依旧禁止（跨 Harness 发不出去）。
+- 对执行方只要求一件事：**写完这个文件即止**。写文件不是通知动作——不需要它调任何接口。
 - relay 在件稳定后自动投给对应会话，**这一投就是叫醒**；件被搬走后副本在 `…\dsh-handoff-relay\delivered\<dirKey>\`，我方从 delivered 取件、报路径、归档 staging。
 - **禁止**新增轮询脚本／看护进程（`watch-report.mjs` 这类已撤）；settler 自带机制保留，不扩。
 - 若 relay 仍 `agent-not-loaded`，那是插件修复项，**不许用轮询绕过**。

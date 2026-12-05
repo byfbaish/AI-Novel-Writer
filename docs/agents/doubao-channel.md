@@ -628,7 +628,7 @@ node scripts/doubao/watchdog.mjs --task <cardId>
 **禁止**在派单书写「交件后 @ 谁」「交件后落 `.done` 再通知」这类执行方做不到的话。
 
 **叫醒只靠 relay watch（2026-12-06 主人令：不许另设轮询／看护）**：
-- 报告落点＝被 relay watch 的目录里的文件：`C:\dsh-relay\signals\doubao\<卡号>-report.md`。执行方**写完这个文件即止**——写文件不是通知动作，不需要 @ 任何人、不调任何接口。
+- 报告落点＝被 relay watch 的目录里的文件：`C:\dsh-relay\signals\doubao\<卡号>-report.md`。**文件正文首行必须写半角 `@豆包联络人`**（relay 的 `NO_MENTION` 判据；12-06 实测不带 @ 会被 `watch-reject reason=NO_MENTION` 拒收、件留原地，带上则在 20 秒内 `deliver-file` 投出）。执行方**写完这个文件即止**——写文件不是通知动作，不调任何接口。
 - relay 在件稳定后自动投给对应会话，这一投就是叫醒；件被搬走后副本在 `…\dsh-handoff-relay\delivered\<dirKey>\`，我方从 delivered 取件、报路径、归档 staging。
 - **禁止**新增轮询脚本／看护进程；settler 自带机制保留、不扩。relay 若 `agent-not-loaded`，属插件修复项，不许用轮询绕过。
 
