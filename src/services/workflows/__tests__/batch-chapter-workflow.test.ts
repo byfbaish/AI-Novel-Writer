@@ -25,7 +25,10 @@ const doubles = vi.hoisted(() => ({
   repairPostProcess: vi.fn(),
   finalizeChapterParams: [] as unknown[],
   generateDraftChapterInfos: [] as Array<{ chapterNumber: number; wordsTarget?: number }>,
-  generateDraftOptions: [] as Array<{ selectedCandidateDrafts?: Array<Record<string, unknown>> }>,
+  generateDraftOptions: [] as Array<{
+    batchId?: string
+    selectedCandidateDrafts?: Array<Record<string, unknown>>
+  }>,
 }))
 
 vi.mock('../../workflow-guards', () => ({
@@ -503,6 +506,24 @@ describe('batch chapter workflow completion mode', () => {
         expect.objectContaining({ status: 'pending' }),
       ],
     })
+  })
+
+  it('C3 · 自动定稿快路径逐章都以同批次号调用写稿命令（扫描随命令逐章执行）', async () => {
+    const workflow = createBatchChapterWorkflow({
+      projectPath,
+      projectSession: projectSession(),
+      startChapterNumber: 1,
+      chapterCount: 2,
+      generationModelId: 'batch-model',
+      completionMode: 'auto_finalize',
+    })
+
+    await useWorkflowStore.getState().startWorkflow(workflow)
+
+    expect(useWorkflowStore.getState().history[0]).toMatchObject({ status: 'completed' })
+    // 快路径没有旁路：两章各建一次写稿命令（AI 味扫描就在命令内逐章执行），批次号逐章传下去
+    expect(doubles.generateDraftOptions.map(options => options.batchId)).toEqual(['合成批次', '合成批次'])
+    expect(doubles.finalizeChapterExecute).toHaveBeenCalledTimes(2)
   })
 
   it('freezes a positive source revision for an opened first batch draft', async () => {

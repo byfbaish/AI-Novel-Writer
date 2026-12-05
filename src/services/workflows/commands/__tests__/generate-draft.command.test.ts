@@ -470,6 +470,11 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
     }>
     sourceDraft?: { id: number; version: number }
     customDraftTemplate?: typeof BUILTIN_PROMPTS[number]
+    /**
+     * CARD-1205：AI 味扫描日志通道（`generation:record-slop-scan`）的行为。
+     * 缺省成功回执 —— 既有用例都会走到这条旁路，缺省抛错会让它们凭空多一行失败日志。
+     */
+    slopScanLog?: 'ok' | 'throw' | 'fail'
   }) {
     let recoveryCandidateSequence = 0
     // 夹具仍以文本声明关键事件；IPC 模拟返回领域形态（结构化清单），与真实 repository 一致。
@@ -617,6 +622,13 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
       if (channel === 'db:abilities-list') return { success: true, abilities: options.abilities ?? [] }
       // P1-2：交接单每章都会问一次（续写轮、压缩轮也问）。缺省 null = 没有上一卷。
       if (channel === 'db:volume-handoffs-before') return { success: true, entry: options.volumeHandoff ?? null }
+      // CARD-1205：AI 味扫描日志（旁路）。缺省成功回执，要测失败用 `slopScanLog`。
+      if (channel === 'generation:record-slop-scan') {
+        if (options.slopScanLog === 'throw') throw new Error('synthetic slop log failure')
+        if (options.slopScanLog === 'fail') return { success: false, written: 0, writtenHigh: 0 }
+        const request = args[0] as { entries: unknown[]; high: unknown[] }
+        return { success: true, written: request.entries.length, writtenHigh: request.high.length }
+      }
       throw new Error(`unexpected IPC: ${channel}`)
     })
     vi.stubGlobal('window', {
@@ -3979,6 +3991,242 @@ ${headingPrefix}第3章：潮门
       expect(order).toEqual([...order].sort((left, right) => left - right))
       expect(initial).not.toContain('【叙述语域】')
       expect(userTextOf(runtime, 1).match(/\[Narrative register\]/gu) ?? []).toHaveLength(1)
+    })
+  })
+
+  describe('CARD-1205 · AI 味三层闸门（规则块位置 ＋ 扫描日志）', () => {
+    const AI_SLOP_HEADING = '【AI 味硬规则】'
+    const systemTextOf = (runtime: ReturnType<typeof fakeRuntime>, index: number): string =>
+      runtime.complete.mock.calls[index]![0].messages.filter(message => message.role === 'system')
+        .map(message => message.content).join('\n')
+    const userTextOf = (runtime: ReturnType<typeof fakeRuntime>, index: number): string =>
+      runtime.complete.mock.calls[index]![0].messages.filter(message => message.role === 'user')
+        .map(message => message.content).join('\n')
+    const forceContinuation = () => fakeOutcomes(
+      outcome('初'.repeat(100), 'length', 1),
+      outcome(`${'续'.repeat(400)}。`, 'stop', 2),
+    )
+    /**
+     * 含 `深吸一口气`（B1-21，high）的合格正文：**每句都不一样**，否则会被
+     * `assertNotDegenerateVisibleText` 的复读闸拦在落库之前（本组用例要测的是旁路日志）。
+     */
+    const slopDraft = () => `他深吸一口气，把手按在桌上。\n\n${
+      Array.from({ length: 30 }, (_, index) => `巷口第${index}块砖还在，他抬脚绕过去，没踩。`).join('')}`
+
+    it('T7 · 首稿与续写请求里规则块都夹在【叙述语域】之后、【文风要求】之前，且全轮只出现一次', async () => {
+      const runtime = forceContinuation()
+      const { context, callbacks, command } = setup({
+        runtime, wordsTarget: 500, chapterNumber: 1,
+        globalGuidance: 'AI_SLOP_GUIDANCE_SENTINEL_先写景再写人',
+        writingStyle: 'AI_SLOP_STYLE_SENTINEL_冷色短句',
+      })
+
+      await command.execute({ step: {}, context, callbacks })
+      expect(runtime.complete.mock.calls.map(([task]) => task.purpose)).toEqual(['chapter-draft', 'chapter-draft-continuation'])
+
+      // 首稿：文风块头来自模板正文，写作「文风要求（如有）」。
+      const initial = userTextOf(runtime, 0)
+      const initialOrder = ['【全局写作要求】', '【叙述语域】', AI_SLOP_HEADING, '【文风要求（如有）】'].map(marker => initial.indexOf(marker))
+      expect(initialOrder.every(index => index >= 0)).toBe(true)
+      expect(initialOrder).toEqual([...initialOrder].sort((left, right) => left - right))
+      expect(initial.match(/【AI 味硬规则】/gu) ?? []).toHaveLength(1)
+      expect(systemTextOf(runtime, 0)).not.toContain(AI_SLOP_HEADING)
+
+      // 续写：材料块里五段顺序与 K2 断言同一语序，AI 味块落在语域与文风之间。
+      const continuation = userTextOf(runtime, 1)
+      const order = ['【全局写作要求】', '【叙述语域】', AI_SLOP_HEADING, '【文风要求】', '【文风适用边界】']
+        .map(marker => continuation.indexOf(marker))
+      expect(order.every(index => index >= 0)).toBe(true)
+      expect(order).toEqual([...order].sort((left, right) => left - right))
+      expect(continuation.match(/【AI 味硬规则】/gu) ?? []).toHaveLength(1)
+      expect(systemTextOf(runtime, 1)).not.toContain(AI_SLOP_HEADING)
+
+    })
+
+    it('T7 · 英文稿用同名英文块，位置与中文一致', async () => {
+      const runtime = fakeOutcomes(
+        outcome('start '.repeat(50), 'length', 1),
+        outcome(`${'more '.repeat(200)}end.`, 'stop', 2),
+      )
+      const { context, callbacks, command } = setup({ runtime, wordsTarget: 300, chapterNumber: 1, writingLanguage: 'en-US' })
+
+      await command.execute({ step: {}, context, callbacks })
+      const initial = userTextOf(runtime, 0)
+      const order = ['[Project-wide writing guidance]', '[Narrative register]', '[AI-slop hard rules]', '[Writing style]']
+        .map(marker => initial.indexOf(marker))
+      expect(order.every(index => index >= 0)).toBe(true)
+      expect(order).toEqual([...order].sort((left, right) => left - right))
+      expect(initial).not.toContain(AI_SLOP_HEADING)
+      expect(userTextOf(runtime, 1).match(/\[AI-slop hard rules\]/gu) ?? []).toHaveLength(1)
+    })
+
+    it('T10 · 压缩请求的材料块同样带规则块，位置在【叙述语域】与【文风要求】之间', async () => {
+      const draft = `${'长'.repeat(2700)}。`
+      const condensed = `${'缩'.repeat(2000)}。`
+      const runtime = fakeOutcomes(outcome(draft, 'stop', 1), outcome(condensed, 'stop', 2))
+      const { context, callbacks, command } = setup({ runtime, wordsPerChapter: 2000, wordsTarget: 2000 })
+
+      await command.execute({ step: {}, context, callbacks })
+      expect(runtime.complete.mock.calls.map(([task]) => task.purpose)).toEqual(['chapter-draft', 'chapter-draft-condense'])
+
+      const condense = userTextOf(runtime, 1)
+      expect(condense.match(/【AI 味硬规则】/gu) ?? []).toHaveLength(1)
+      const order = ['【本章蓝图】', '【全局写作要求】', '【叙述语域】', AI_SLOP_HEADING, '【文风要求】']
+        .map(marker => condense.indexOf(marker))
+      expect(order.every(index => index >= 0)).toBe(true)
+      expect(order).toEqual([...order].sort((left, right) => left - right))
+    })
+
+    it('T8 · 日志写失败不阻断生成：仍返回正文、仍落库、日志里有一行失败说明', async () => {
+      const draft = slopDraft()
+      const runtime = fakeOutcomes(outcome(draft, 'stop'))
+      const f = setup({ runtime, wordsTarget: 500, chapterNumber: 1, slopScanLog: 'throw' })
+
+      await expect(f.command.execute({ step: {}, context: f.context, callbacks: f.callbacks })).resolves.toBe(draft)
+      expect(f.invoke.mock.calls.some(([channel]) => channel === 'db:draft-create')).toBe(true)
+      expect(f.invoke.mock.calls.some(([channel]) => channel === 'generation:record-slop-scan')).toBe(true)
+      const logged = vi.mocked(f.callbacks.log).mock.calls.flat().join('\n')
+      expect(logged).toContain('AI 味扫描日志写入失败')
+    })
+
+    it('T8b · 主进程回执写成 success:false 时同样只记一行、不阻断', async () => {
+      const draft = slopDraft()
+      const runtime = fakeOutcomes(outcome(draft, 'stop'))
+      const f = setup({ runtime, wordsTarget: 500, chapterNumber: 1, slopScanLog: 'fail' })
+
+      await expect(f.command.execute({ step: {}, context: f.context, callbacks: f.callbacks })).resolves.toBe(draft)
+      const logged = vi.mocked(f.callbacks.log).mock.calls.flat().join('\n')
+      expect(logged).toContain('AI 味扫描日志写入失败')
+    })
+
+    it('T9 · 落库失败时不调用扫描日志通道', async () => {
+      const draft = slopDraft()
+      const runtime = fakeOutcomes(outcome(draft, 'stop'))
+      const f = setup({ runtime, wordsTarget: 500, chapterNumber: 1 })
+      const original = f.invoke.getMockImplementation()!
+      f.invoke.mockImplementation(async (channel, ...args) => {
+        if (channel === 'db:draft-create') return { success: false, error: 'synthetic storage failed' }
+        return original(channel, ...args)
+      })
+
+      await expect(f.command.execute({ step: {}, context: f.context, callbacks: f.callbacks }))
+        .rejects.toThrow('synthetic storage failed')
+      expect(f.invoke.mock.calls.some(([channel]) => channel === 'generation:record-slop-scan')).toBe(false)
+    })
+
+    it('C2 · 只扫最终落库文本、且只调用一次（被压缩替换掉的中间稿不参与）', async () => {
+      const discarded = `他下意识地站起来。${'长'.repeat(2650)}。`
+      const finalText = `他深吸一口气，把手按在桌上。\n\n${
+        Array.from({ length: 100 }, (_, index) => `巷口第${index}块砖还在，他抬脚绕过去，没踩。`).join('')}`
+      const runtime = fakeOutcomes(outcome(discarded, 'stop', 1), outcome(finalText, 'stop', 2))
+      const f = setup({ runtime, wordsPerChapter: 2000, wordsTarget: 2000 })
+
+      const returned = await f.command.execute({ step: {}, context: f.context, callbacks: f.callbacks })
+      // 前置事实：确实是「中间稿 → 压缩稿」两轮，最终文本已不等于中间稿
+      expect(runtime.complete.mock.calls.map(([task]) => task.purpose))
+        .toEqual(['chapter-draft', 'chapter-draft-condense'])
+      expect(returned).toBe(finalText)
+      const scans = f.invoke.mock.calls.filter(([channel]) => channel === 'generation:record-slop-scan')
+      expect(scans).toHaveLength(1)
+      // 扫的文本 === 落库文本：`db:draft-create` 的 content 就是落库那一版
+      const creates = f.invoke.mock.calls.filter(([channel]) => channel === 'db:draft-create')
+      expect(creates).toHaveLength(1)
+      expect((creates[0]![1] as { content: string }).content).toBe(returned)
+
+      const request = scans[0]![1] as {
+        entries: Array<{ offset: number; matched: string }>
+        high: Array<{ offset: number; matched: string }>
+      }
+      const rows = [...request.entries, ...request.high]
+      expect(rows.length).toBeGreaterThan(0)
+      for (const row of rows) {
+        expect(returned.slice(row.offset, row.offset + row.matched.length)).toBe(row.matched)
+      }
+      // 中间稿独有的命中不进日志（扫的不是被替换掉的那一版）
+      expect(rows.some(row => row.matched.includes('下意识地'))).toBe(false)
+      expect(rows.some(row => row.matched.includes('深吸一口气'))).toBe(true)
+    })
+
+    it('C2b · 主进程路径：commit-draft 的 expectedCompositionHash 所指文本就是被扫描那份', async () => {
+      const hash = (value: string) => createHash('sha256').update(value).digest('hex')
+      const legacy = fakeOutcomes()
+      const f = setup({ runtime: legacy, wordsTarget: 500, chapterNumber: 1, mainDefault: true })
+      f.context.generationModelId = '合成模型'
+      const handle: MainGenerationRunHandle = { projectId: f.context.projectSession.projectId,
+        epoch: f.context.projectSession.leaseId, rootActionId: '扫描根', runId: '扫描正文' }
+      const draft = slopDraft()
+      const view: MainGenerationRunView = { handle, status: 'running', nonReplayable: false, artifacts: [],
+        budget: { maxAttempts: 32, maxRequestedOutputTokens: 2000000, maxRequestedOutputTokensPerAttempt: 32768,
+          deadlineAt: Date.now() + 3600000 } }
+      const original = f.invoke.getMockImplementation()!
+      f.invoke.mockImplementation(async (channel, ...args) => {
+        if (channel === 'generation:begin' || channel === 'generation:read') return view
+        if (channel === 'generation:execute') {
+          if ((args[0] as { task: GenerationTask }).task.purpose === 'chapter-draft-short-outline')
+            return { outcome: outcome('目标：读信；前驱：信已送到；行动与结果：本章读完信；结尾：保留原约束。', 'stop'), run: view }
+          const result = outcome(draft, 'stop')
+          result.receipt.visibleArtifact = { artifactId: '正文片', attemptId: '物理请求', revision: 1, textHash: hash(draft) }
+          return { outcome: result, run: view }
+        }
+        if (channel === 'generation:compose-visible')
+          return { algorithm: DRAFT_VISIBLE_TEXT_VERSION, artifactIds: ['正文片'], text: draft, textHash: hash(draft), sources: [] }
+        if (channel === 'generation:commit-draft')
+          return { success: true, id: 17, version: 2, content: draft, contentHash: hash(draft) }
+        return original(channel, ...args)
+      })
+
+      const returned = await f.command.execute({ step: {}, context: f.context, callbacks: f.callbacks })
+      const commits = f.invoke.mock.calls.filter(([channel]) => channel === 'generation:commit-draft')
+      expect(commits).toHaveLength(1)
+      expect((commits[0]![1] as { expectedCompositionHash: string }).expectedCompositionHash).toBe(hash(returned))
+      const scans = f.invoke.mock.calls.filter(([channel]) => channel === 'generation:record-slop-scan')
+      expect(scans).toHaveLength(1)
+      const request = scans[0]![1] as {
+        entries: Array<{ offset: number; matched: string }>
+        high: Array<{ offset: number; matched: string }>
+      }
+      const rows = [...request.entries, ...request.high]
+      expect(rows.length).toBeGreaterThan(0)
+      for (const row of rows) {
+        expect(returned.slice(row.offset, row.offset + row.matched.length)).toBe(row.matched)
+      }
+    })
+
+    it('C3 · 批量口径（batchId）下逐章各扫一次、日志落盘带批次号且在落库之后', async () => {
+      const sequence: Array<{ chapter: number; batchId: unknown; afterCreate: boolean }> = []
+      const previousCandidate = { chapterNumber: 1, draftId: 101, version: 1, content: `${'稿'.repeat(1350)}。`, required: true }
+      for (const chapterNumber of [1, 2]) {
+        const f = setup({ runtime: fakeOutcomes(outcome(slopDraft(), 'stop')), wordsTarget: 500, chapterNumber,
+          batchId: '合成批次', selectedCandidateDrafts: chapterNumber === 1 ? [] : [previousCandidate] })
+
+        await f.command.execute({ step: {}, context: f.context, callbacks: f.callbacks })
+        const channels = f.invoke.mock.calls.map(([channel]) => channel as string)
+        const scans = f.invoke.mock.calls.filter(([channel]) => channel === 'generation:record-slop-scan')
+        expect(scans).toHaveLength(1)
+        const request = scans[0]![1] as { entries: Array<Record<string, unknown>>; high: Array<Record<string, unknown>> }
+        const [row] = request.high
+        expect(row).toMatchObject({ chapter: chapterNumber, batchId: '合成批次', source: 'write' })
+        sequence.push({ chapter: chapterNumber, batchId: row!.batchId,
+          afterCreate: channels.indexOf('db:draft-create') >= 0
+            && channels.indexOf('db:draft-create') < channels.indexOf('generation:record-slop-scan') })
+      }
+      expect(sequence.map(item => item.chapter)).toEqual([1, 2])
+      expect(sequence.every(item => item.batchId === '合成批次' && item.afterCreate)).toBe(true)
+    })
+
+    it('T8c · 写盘请求体带齐 draftId / draftVersion / source / 命中字段', async () => {
+      const draft = slopDraft()
+      const runtime = fakeOutcomes(outcome(draft, 'stop'))
+      const f = setup({ runtime, wordsTarget: 500, chapterNumber: 1, rhythmProfile: 'fanqie' })
+
+      await f.command.execute({ step: {}, context: f.context, callbacks: f.callbacks })
+      const call = f.invoke.mock.calls.find(([channel]) => channel === 'generation:record-slop-scan')
+      expect(call).toBeDefined()
+      const request = call![1] as { entries: Array<Record<string, unknown>>; high: Array<Record<string, unknown>> }
+      const [hit] = request.high
+      expect(request.entries).toEqual([])
+      expect(hit).toMatchObject({ chapter: 1, draftId: 1, draftVersion: 1, source: 'write', platform: 'fanqie' })
+      expect(draft.slice(Number(hit!.offset), Number(hit!.offset) + String(hit!.matched).length)).toBe(hit!.matched)
     })
   })
 

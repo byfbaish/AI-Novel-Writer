@@ -4,6 +4,7 @@ import type { GenerationAuthorInput, MaterialDecisionDraft } from '../../../shar
 import type { PreparedReviewRevisionContext, ReviewRevisionContext, ReviewRevisionOperation, ReviewRevisionRecovery, ReviewRevisionCommitReceipt } from '../../../shared/review-revision-generation'
 import type { FrozenDraftSourceIdentity } from '../chapter-workflow'
 import { hashAuthorText } from '../../../shared/source-ref'
+import { selectAiSlopLogEntries, scanAiSlopHits, toAiSlopLogEntries } from '../../../shared/ai-slop-scan'
 import type { DraftStatus } from '../../../shared/draft-status'
 import { formatResourceUri } from '../../../shared/project-paths'
 import { projectSessionContextFromProject, sameProjectSessionContext } from '../../../shared/project-session-context'
@@ -168,9 +169,59 @@ export abstract class ReviewRevisionCommand extends BaseWorkflowCommand<string> 
     this.assertNotCancelled(params.context)
     const handle = params.context.mainGenerationRunHandle
     if (!handle) throw new Error('GENERATION_REVIEW_REVISION_HANDLE_REQUIRED')
-    return ipc.invokeWithProjectSession(requireWorkflowProjectSession(params.context), 'review-revision:commit-revision', {
+    const receipt = await ipc.invokeWithProjectSession(requireWorkflowProjectSession(params.context), 'review-revision:commit-revision', {
       contextId: prepared.contextId, handle, expectedCompositionHash: composition.textHash,
     })
+    // CARD-1205：修稿链补扫（AI 味扫描，只记日志，不阻断）。
+    // 插在 `commit-revision` **回执之后**：此刻 `receipt.id`（修订 id）、`receipt.index`（修订序号）、
+    // `receipt.source.id` / `receipt.source.version`（底稿）全部已知，一次写清，不回填。
+    await this.recordRevisionSlopScan(receipt, params, prepared.modelId)
+    return receipt
+  }
+
+  /**
+   * CARD-1205：审稿 / 修稿回执之后的 AI 味补扫。**只记日志，不阻断**。
+   *
+   * 两个落盘点都要调它（裁定 R4 / R8）：
+   * - `generateRevision` 的 `review-revision:commit-revision` 之后（出新稿）；
+   * - `ReviewChapterCommand.commitReview` 的 `review-revision:commit-review` 之后（出审稿报告）。
+   *
+   * 为什么必须在**回执之后**：那一刻 `receipt.id` / `receipt.index` / 底稿 id 与版本才齐；
+   * 在 `:166` 的完整性闸之后扫，`draftId` 只能先写空再补一次（两次写）。
+   *
+   * 扫描文本 = `receipt.content`（主进程落库的那一份，`openReceipt` 会用哈希再钉一次），
+   * 故 offset 与库内正文一致。任何异常一律吞掉：扫描是旁路，失败不得改变修稿结果。
+   */
+  protected async recordRevisionSlopScan(
+    receipt: ReviewRevisionCommitReceipt,
+    params: CommandExecuteParams,
+    modelId?: string,
+  ): Promise<void> {
+    try {
+      const hits = scanAiSlopHits(receipt.content)
+      const selected = selectAiSlopLogEntries(hits, { chapterNumber: receipt.source.chapterNumber })
+      if (selected.entries.length === 0 && selected.high.length === 0) return
+      const base = {
+        ts: new Date().toISOString(),
+        runId: params.context.runId,
+        batchId: null,
+        chapter: receipt.source.chapterNumber,
+        draftId: receipt.source.id,
+        draftVersion: receipt.source.version,
+        // K4（裁定 R8）：出审稿报告与出新稿都扫，用字段区分。
+        source: this.operation === 'review-chapter' ? 'review' as const : 'revise' as const,
+        // 取不到就写 unknown，不猜（任务书 §5.6）。
+        modelId: modelId?.trim() || params.context.generationModelId?.trim() || 'unknown',
+        // 冻结上下文里没有 `rhythmProfile`（NovelConfig 不带该字段），修稿链一律写 null。
+        platform: null,
+        revisionId: receipt.id,
+        revisionIndex: receipt.index,
+      }
+      await ipc.invokeWithProjectSession(requireWorkflowProjectSession(params.context), 'generation:record-slop-scan', {
+        entries: toAiSlopLogEntries(selected.entries, base),
+        high: toAiSlopLogEntries(selected.high, base),
+      })
+    } catch { /* 扫描失败不影响修稿 */ }
   }
 
   private async openReceipt(receipt: ReviewRevisionCommitReceipt, frozen: ReviewRevisionContext, params: CommandExecuteParams): Promise<string> {

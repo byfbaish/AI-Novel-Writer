@@ -4,6 +4,7 @@ import type { WritingSkillStage } from './writing-skills'
 import type { GenerationKnowledgeSnapshot } from './generation-knowledge'
 import type { ImportGenerationSlot } from './import-generation'
 import type { ImportRunExecutionAuthority } from './import-run'
+import type { RecordSlopScanReceipt, RecordSlopScanRequest } from './ai-slop-scan'
 
 /** Raw text explicitly supplied for this author action, never inferred candidate text. */
 export interface GenerationAuthorInput { id: string; text: string }
@@ -406,6 +407,8 @@ export interface GenerationSealReceipt {
 export interface GenerationOwnerChannels {
   'generation:prepare-draft-context': { args: [PrepareDraftContextRequest]; return: PreparedDraftContext }
   'generation:commit-draft': { args: [GenerationDraftCommitRequest]; return: GenerationDraftCommitReceipt }
+  /** CARD-1205：AI 味扫描日志落盘（旁路，失败只回 `success:false`，不影响生成/修稿）。 */
+  'generation:record-slop-scan': { args: [RecordSlopScanRequest]; return: RecordSlopScanReceipt }
   'generation:read-context': { args: [{ handle: MainGenerationRunHandle }]; return: GenerationRecoveryContext }
   'generation:retry-draft-short-outline': { args: [{ handle: MainGenerationRunHandle; failedAttemptId: string }]; return: MainGenerationExecuteReceipt }
   'generation:begin-batch': { args: [BeginGenerationBatchRequest]; return: GenerationBatchProgress }
