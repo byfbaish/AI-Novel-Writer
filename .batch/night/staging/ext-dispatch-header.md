@@ -64,6 +64,10 @@ To: 大肥鱼@主身
 - **文件正文首行必须写半角 `@<联系人>`**（豆包写 `@豆包联络人`，WorkBuddy 写 `@workbuddy联络人`）——relay 的 `NO_MENTION` 判据认这一行，没有它就拒收（12-06 实测：不带 @ → `watch-reject reason=NO_MENTION`，件留原地；带 @ → 20 秒内 `deliver-file` 投出）。
   - 注意区分：**这是报告文件的首行**，不是让它在会话里 @ 人。会话里 @ 人依旧禁止（跨 Harness 发不出去）。
 - 对执行方只要求一件事：**写完这个文件即止**。写文件不是通知动作——不需要它调任何接口。
+- **不许在 watch 目录里分次写**（12-06 主人令）：relay 只做 5 秒稳定判定（`stableMs=5000`），半截件稳定 5 秒就会被当一件投出、完整件再投一次 ⇒ 同一单叫醒两次。正确做法两步：
+  1. **先在暂存路径写完整**：`.runtime\doubao\out\<卡号>-report.md`（**不在 watch 目录内**；WorkBuddy 用 `.runtime\workbuddy\out\`）；
+  2. **写完再一次性移动**进 watch 目录：`Move-Item`／`mv` 到 `C:\dsh-relay\signals\doubao\<卡号>-report.md`。
+  临时件、点文件、`.tmp` **一律不许**写在 watch 目录里——relay 不忽略它们，会被当独立件投出（早前吃过一次）。防抖靠「原子移动」，不靠 staging＋settle，也不靠轮询。
 - relay 在件稳定后自动投给对应会话，**这一投就是叫醒**；件被搬走后副本在 `…\dsh-handoff-relay\delivered\<dirKey>\`，我方从 delivered 取件、报路径、归档 staging。
 - **禁止**新增轮询脚本／看护进程（`watch-report.mjs` 这类已撤）；settler 自带机制保留，不扩。
 - 若 relay 仍 `agent-not-loaded`，那是插件修复项，**不许用轮询绕过**。

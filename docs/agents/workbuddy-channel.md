@@ -361,6 +361,7 @@ node scripts/workbuddy/workbuddy-attach.mjs say "继续执行 T2"  # 同一会�
 
 **叫醒只靠 relay watch（2026-12-06 主人令：不许另设轮询／看护）**：
 - 报告落点＝被 relay watch 的目录里的文件：`C:\dsh-relay\signals\workbuddy\<卡号>-report.md`。**文件正文首行必须写半角 `@workbuddy联络人`**（relay 的 `NO_MENTION` 判据；不带 @ 会被 `watch-reject` 拒收、件留原地）。执行方**写完这个文件即止**——写文件不是通知动作，不调任何接口。
+- **不许在 watch 目录里分次写**（relay `stableMs=5000`）：半截件稳定 5 秒会被当一件投出、完整件再投一次 ⇒ 同一单叫醒两次。做法：①先在 `.runtime\workbuddy\out\<卡号>-report.md` 写完整；②写完一次性 `Move-Item` 进 `C:\dsh-relay\signals\workbuddy\<卡号>-report.md`。临时件／点文件／`.tmp` 一律不许写在 watch 目录内。
 - relay 在件稳定后自动投给对应会话，这一投就是叫醒；件被搬走后副本在 `…\dsh-handoff-relay\delivered\<dirKey>\`，我方从 delivered 取件、报路径、归档 staging。
 - **禁止**新增轮询脚本／看护进程；settler 自带机制保留、不扩。relay 若 `agent-not-loaded`，属插件修复项，不许用轮询绕过。
 
