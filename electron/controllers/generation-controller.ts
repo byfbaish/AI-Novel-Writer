@@ -32,7 +32,7 @@ import type { GenerationKnowledgeSnapshot } from '../../src/shared/generation-kn
 import { withKnowledgeSourceGate } from '../services/knowledge-source-gate'
 import { KnowledgeBaseUnavailableError, knowledgeBaseLoader } from '../services/knowledge-base-loader'
 import { getEmbeddingConfig } from './kb-controller'
-import { recordAiSlopScan } from '../services/ai-slop-scan-log'
+import { recordAiSlopScan, recordAiSlopSummary } from '../services/ai-slop-scan-log'
 
 type Owner = ReturnType<typeof createMainGenerationOwner>
 type OwnerChannels = LegacyRosterGenerationChannels & GraphGenerationChannels & GenerationOwnerChannels & CharacterProposalChannels & FinalizedCharacterGenerationChannels & ReviewRevisionGenerationInvokeChannels & AgentGenerationChannels & ImportGenerationChannels & EditorInlineGenerationChannels & FinalizationGenerationChannels
@@ -284,6 +284,8 @@ export function registerGenerationController(options: {
   // CARD-1205：AI 味扫描日志落盘。旁路通道，不读 owner、不碰生成账本；
   // 不新增任何权限声明，只沿用主进程既有写盘能力（裁定 R5）。
   register('generation:record-slop-scan', 1, (_owner, request) => recordAiSlopScan(request))
+  // SLOP-SUMMARY：每章一行扫描摘要（0 命中也写）。同为旁路，不读 owner、不碰生成账本。
+  register('generation:record-slop-summary', 1, (_owner, request) => recordAiSlopSummary(request))
   register('generation:begin-batch', 1, (owner, request) => owner.beginBatch(request))
   register('generation:read-batch', 1, (owner, request) => owner.readBatch(request.batchId))
   register('generation:list-batches', 0, owner => owner.listBatches())

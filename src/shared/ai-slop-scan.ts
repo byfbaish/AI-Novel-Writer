@@ -86,6 +86,41 @@ export interface RecordSlopScanReceipt {
 }
 
 /**
+ * 每章一行摘要（`summary-YYYYMM.jsonl`，SLOP-SUMMARY 补卡）。
+ *
+ * 与 `RecordSlopScanRequest` 的分工：那个只装命中（0 命中根本不发请求），这个**每章发一次、
+ * 0 命中照写** —— 没有这一行，磁盘上「跑过且 0 命中」与「闸门没跑」长得一样
+ * （实机 1206 第 1 章的观测缺口）。旁路语义相同：失败只回 `success:false`，不改生成结果。
+ */
+export interface RecordSlopSummaryRequest {
+  /** ISO 时间戳；分片年月也按它算。 */
+  ts: string
+  chapter: number
+  draftId: number
+  draftVersion: number
+  runId: string
+  batchId: string | null
+  /** 落库字数（`countDraftUnits` 口径，与 `drafts.word_count` 同源）。 */
+  wordCount: number
+  /** 全部原始命中数（含被压制的 mid）。0 是有效读数，不是空请求。 */
+  hitsTotal: number
+  /** 原始命中里 `risk='high'` 的条数。 */
+  hitsHigh: number
+  /** 原始命中里 `risk='mid'` 的条数（未达标的族仍在其中，另由 `suppressedMidFamilies` 标出）。 */
+  hitsMid: number
+  /** 未达 `mid` 门槛、整族被压制（不写逐条日志）的族号；无则 `[]`。 */
+  suppressedMidFamilies: string[]
+  modelId: string
+  platform: AiSlopLogEntry['platform']
+}
+
+export interface RecordSlopSummaryReceipt {
+  success: boolean
+  /** 本次写入行数：成功 1，失败 0。 */
+  written: number
+}
+
+/**
  * 日志 `platform` 字段的口径（任务书 §5.6）：`'fanqie'` → `'fanqie'`，空 → `null`，
  * 其余（自定义档位文本，以及已知但非番茄的 id）→ `'custom'`。
  *

@@ -18,6 +18,8 @@
  * - `scan-YYYYMMDD.jsonl`：逐章日志，只写 `low` ＋ 达标的 `mid`。
  * - `high-YYYYMM.jsonl`：`high` 按月分片，只给周报聚合；**不混进逐章日志**（否则靠字段过滤
  *   等于逐章视图里仍然有 high，违反设计稿原意）。
+ * - `summary-YYYYMM.jsonl`：**每章一行**（SLOP-SUMMARY 补卡），按 `ts` 所属年月分片。命中 0 也写，
+ *   否则磁盘上「跑过且 0 命中」与「闸门没跑」长得一样（实机 1206 第 1 章的观测缺口）。
  *
  * 周报脚本本卡不写，本卡只负责写。
  */
@@ -26,8 +28,12 @@ import { dirname, join } from 'node:path'
 import type {
   RecordSlopScanReceipt,
   RecordSlopScanRequest,
+  RecordSlopSummaryReceipt,
+  RecordSlopSummaryRequest,
 } from '../../src/shared/ai-slop-scan'
 import { getGlobalDataRoot } from './app-data-locator'
+
+export type { RecordSlopSummaryReceipt, RecordSlopSummaryRequest }
 
 /** 仓库根标记：`package.json` 里必须出现这个包名，避免把任意祖先目录当仓库。 */
 const REPO_PACKAGE_NAME = 'ai-novel-writer'
@@ -88,6 +94,12 @@ function monthStamp(date: Date): string {
   return date.toISOString().slice(0, 7).replace(/-/gu, '')
 }
 
+/** 摘要分片键：按 `ts` 的年月；`ts` 解析不出时退回 `now`（旁路不许因脏时间戳丢行）。 */
+function summaryMonthStamp(ts: string, now: Date): string {
+  const parsed = typeof ts === 'string' ? new Date(ts) : new Date(Number.NaN)
+  return monthStamp(Number.isNaN(parsed.getTime()) ? now : parsed)
+}
+
 function jsonLines(records: readonly unknown[]): string {
   return records.map(record => `${JSON.stringify(record)}\n`).join('')
 }
@@ -115,5 +127,32 @@ export function recordAiSlopScan(
     return { success: true, written: entries.length, writtenHigh: high.length }
   } catch {
     return { success: false, written: 0, writtenHigh: 0 }
+  }
+}
+
+/**
+ * 落盘一条整章摘要（`summary-YYYYMM.jsonl` 的一行）。**失败一律吞掉**：返回
+ * `{success:false, written:0}`，不抛。
+ *
+ * 与 `recordAiSlopScan` 的分工：那个只装命中（0 命中根本不发请求），这个**每章一行、0 命中照写**
+ * —— 没有这一行，磁盘上「跑过且 0 命中」与「闸门没跑」长得一样。
+ * 落点与它同目录（同一个 `resolveAiSlopLogDirectory`），文件名按 `ts` 年月分片，只追加不覆盖。
+ * 请求 / 回执的类型在 `src/shared/ai-slop-scan.ts`（通道契约也要引它），本模块原样再导出。
+ */
+export function recordAiSlopSummary(
+  request: RecordSlopSummaryRequest,
+  deps: AiSlopScanLogDeps = {},
+): RecordSlopSummaryReceipt {
+  if (!request) return { success: true, written: 0 }
+  try {
+    const directory = deps.directory ?? resolveAiSlopLogDirectory()
+    const now = (deps.now ?? (() => new Date()))()
+    const ensureDir = deps.ensureDir ?? ((target: string) => { mkdirSync(target, { recursive: true }) })
+    const append = deps.append ?? ((file: string, text: string) => { appendFileSync(file, text, 'utf8') })
+    ensureDir(directory)
+    append(join(directory, `summary-${summaryMonthStamp(request.ts, now)}.jsonl`), `${JSON.stringify(request)}\n`)
+    return { success: true, written: 1 }
+  } catch {
+    return { success: false, written: 0 }
   }
 }

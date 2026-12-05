@@ -1980,6 +1980,38 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
           ))
         }
       }
+      // SLOP-SUMMARY：每章一行摘要，**0 命中照写**——否则磁盘上「跑过且 0 命中」与「闸门没跑」
+      // 长得一样（实机 1206 第 1 章的观测缺口）。与上面逐条日志是两个 IPC，不合并；
+      // 同址（主进程 `recordAiSlopSummary` 复用 `resolveAiSlopLogDirectory`）、同旁路语义：
+      // 写盘失败只记一行，不改返回值、不重试、不落 recovery 候选。
+      // `slopScan` 未定义只发生在「续跑已有草稿」（`alreadySaved`，本进程没算过命中），那种情况
+      // 上一轮已经写过摘要，这里不重复写。
+      if (slopScan) {
+        try {
+          const summarySelection = selectAiSlopLogEntries(slopScan, { chapterNumber: this.chapterInfo.chapterNumber })
+          const receipt = await ipc.invokeWithProjectSession(projectSession, 'generation:record-slop-summary', {
+            ts: new Date().toISOString(),
+            chapter: this.chapterInfo.chapterNumber,
+            draftId: createResult.id,
+            draftVersion: nextVersion,
+            runId: context.runId,
+            batchId: this.batchId ?? null,
+            wordCount: countDraftUnits(cleanDraftText),
+            hitsTotal: slopScan.length,
+            hitsHigh: slopScan.filter(hit => hit.risk === 'high').length,
+            hitsMid: slopScan.filter(hit => hit.risk === 'mid').length,
+            suppressedMidFamilies: summarySelection.suppressedMidGroups,
+            modelId: workflowGenerationModelId(context) ?? 'unknown',
+            platform: aiSlopPlatformOf(architectureSource.rhythmProfile),
+          })
+          if (!receipt?.success) throw new Error('AI_SLOP_SUMMARY_LOG_NOT_WRITTEN')
+        } catch {
+          callbacks.log(uiText(
+            'AI 味扫描摘要写入失败（本章摘要未保存）',
+            'AI-slop scan summary write failed (this chapter\'s summary was not saved).',
+          ))
+        }
+      }
       // 判的是「正文末段是否把注入的钩子整句搬走」——只写步骤日志，不改稿、不阻断。
       try {
         // 专名表取本章蓝图 characters（就是注入 prompt 的那份）；取不到就关掉蹭线提示。

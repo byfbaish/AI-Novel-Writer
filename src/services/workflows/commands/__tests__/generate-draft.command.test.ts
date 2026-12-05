@@ -629,6 +629,8 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
         const request = args[0] as { entries: unknown[]; high: unknown[] }
         return { success: true, written: request.entries.length, writtenHigh: request.high.length }
       }
+      // SLOP-SUMMARY：每章一行摘要（旁路）。缺省成功回执，与上面逐条日志同风格。
+      if (channel === 'generation:record-slop-summary') return { success: true, written: 1 }
       throw new Error(`unexpected IPC: ${channel}`)
     })
     vi.stubGlobal('window', {
@@ -4227,6 +4229,52 @@ ${headingPrefix}第3章：潮门
       expect(request.entries).toEqual([])
       expect(hit).toMatchObject({ chapter: 1, draftId: 1, draftVersion: 1, source: 'write', platform: 'fanqie' })
       expect(draft.slice(Number(hit!.offset), Number(hit!.offset) + String(hit!.matched).length)).toBe(hit!.matched)
+    })
+
+    // SLOP-SUMMARY：0 命中也要在磁盘上留一行「本章跑过闸门」的证据。
+    const cleanDraft = () => Array.from({ length: 30 },
+      (_, index) => `巷口第${index}块砖还在，他抬脚绕过去，没踩。`).join('')
+
+    it('T15 · 0 命中也发摘要 IPC（逐条日志不发），且请求体齐 draftId / draftVersion / hitsTotal=0', async () => {
+      const draft = cleanDraft()
+      const runtime = fakeOutcomes(outcome(draft, 'stop'))
+      const f = setup({ runtime, wordsTarget: 500, chapterNumber: 1, rhythmProfile: 'fanqie' })
+
+      await expect(f.command.execute({ step: {}, context: f.context, callbacks: f.callbacks })).resolves.toBe(draft)
+      // 前置事实：这一章确实 0 命中，所以逐条日志按原设计不发。
+      expect(f.invoke.mock.calls.some(([channel]) => channel === 'generation:record-slop-scan')).toBe(false)
+
+      const summaries = f.invoke.mock.calls.filter(([channel]) => channel === 'generation:record-slop-summary')
+      expect(summaries).toHaveLength(1)
+      expect(summaries[0]![1]).toMatchObject({
+        chapter: 1,
+        draftId: 1,
+        draftVersion: 1,
+        runId: expect.any(String),
+        batchId: null,
+        hitsTotal: 0,
+        hitsHigh: 0,
+        hitsMid: 0,
+        suppressedMidFamilies: [],
+        platform: 'fanqie',
+      })
+      expect((summaries[0]![1] as { ts: string }).ts).toMatch(/^\d{4}-\d{2}-\d{2}T/u)
+      expect((summaries[0]![1] as { wordCount: number }).wordCount).toBeGreaterThan(0)
+    })
+
+    it('T16 · 落库失败（draftPersisted=false）时不发摘要 IPC', async () => {
+      const draft = slopDraft()
+      const runtime = fakeOutcomes(outcome(draft, 'stop'))
+      const f = setup({ runtime, wordsTarget: 500, chapterNumber: 1 })
+      const original = f.invoke.getMockImplementation()!
+      f.invoke.mockImplementation(async (channel, ...args) => {
+        if (channel === 'db:draft-create') return { success: false, error: 'synthetic storage failed' }
+        return original(channel, ...args)
+      })
+
+      await expect(f.command.execute({ step: {}, context: f.context, callbacks: f.callbacks }))
+        .rejects.toThrow('synthetic storage failed')
+      expect(f.invoke.mock.calls.some(([channel]) => channel === 'generation:record-slop-summary')).toBe(false)
     })
   })
 

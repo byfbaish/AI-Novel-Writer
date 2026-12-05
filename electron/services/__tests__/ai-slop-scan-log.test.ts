@@ -1,9 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { findRepoRoot, recordAiSlopScan, resolveAiSlopLogDirectory } from '../ai-slop-scan-log'
-import type { AiSlopLogEntry } from '../../../src/shared/ai-slop-scan'
+import { basename, dirname, join } from 'node:path'
+import {
+  findRepoRoot,
+  recordAiSlopScan,
+  recordAiSlopSummary,
+  resolveAiSlopLogDirectory,
+} from '../ai-slop-scan-log'
+import type { AiSlopLogEntry, RecordSlopSummaryRequest } from '../../../src/shared/ai-slop-scan'
 
 const entry = (overrides: Partial<AiSlopLogEntry> = {}): AiSlopLogEntry => ({
   ts: '2026-12-05T00:00:00.000Z',
@@ -117,5 +122,72 @@ describe('AI 味日志落盘（CARD-1205 §7 T13 / T14）', () => {
     const ensureDir = () => { throw new Error('EPERM: mkdir') }
     const receipt = recordAiSlopScan({ entries: [entry()], high: [entry()] }, { directory: tempDir(), ensureDir })
     expect(receipt).toEqual({ success: false, written: 0, writtenHigh: 0 })
+  })
+})
+
+/** 摘要请求：缺省「本章 0 命中」——这正是本补卡要让它留下痕迹的情形。 */
+const summary = (overrides: Partial<RecordSlopSummaryRequest> = {}): RecordSlopSummaryRequest => ({
+  ts: '2026-12-05T10:00:00.000Z',
+  chapter: 1,
+  draftId: 42,
+  draftVersion: 2,
+  runId: 'run-1',
+  batchId: null,
+  wordCount: 2508,
+  hitsTotal: 0,
+  hitsHigh: 0,
+  hitsMid: 0,
+  suppressedMidFamilies: [],
+  modelId: 'unknown',
+  platform: null,
+  ...overrides,
+})
+
+describe('每章摘要（SLOP-SUMMARY）', () => {
+  it('S1 · 0 命中仍写一行：目录递归创建、文件名按 ts 年月、JSON 可解析且 hitsTotal=0', () => {
+    const directory = join(tempDir(), 'not', 'yet', 'created')
+    const receipt = recordAiSlopSummary(summary(), {
+      directory,
+      now: () => new Date('2026-12-31T23:00:00.000Z'),
+    })
+    expect(receipt).toEqual({ success: true, written: 1 })
+
+    const lines = readFileSync(join(directory, 'summary-202612.jsonl'), 'utf8').split('\n').filter(Boolean)
+    expect(lines).toHaveLength(1)
+    console.log('SUMMARY_LINE_SAMPLE=' + lines[0])
+    const row = JSON.parse(lines[0]!) as Record<string, unknown>
+    // 判据原文：这一行必须自己说清「跑过且 0 命中」。
+    expect(row).toEqual({ ...summary(), suppressedMidFamilies: [] })
+    expect(row.hitsTotal).toBe(0)
+  })
+
+  it('S1 · 与逐条日志同一落点（默认目录取同一个 resolveAiSlopLogDirectory），只追加不覆盖', () => {
+    const files: string[] = []
+    const deps = { ensureDir: () => {}, append: (file: string) => { files.push(file) } }
+    recordAiSlopSummary(summary(), { ...deps, now: () => new Date('2026-12-05T10:00:00.000Z') })
+    recordAiSlopSummary(summary({ chapter: 2 }), { ...deps, now: () => new Date('2026-12-05T11:00:00.000Z') })
+    expect(files).toHaveLength(2)
+    expect(files.every(file => dirname(file) === resolveAiSlopLogDirectory())).toBe(true)
+    expect(files.map(file => basename(file))).toEqual(['summary-202612.jsonl', 'summary-202612.jsonl'])
+  })
+
+  it('S1 · 追加写：同月连写两次是两行，第二行不覆盖第一行', () => {
+    const root = tempDir()
+    recordAiSlopSummary(summary(), { directory: root })
+    recordAiSlopSummary(summary({ chapter: 2, hitsTotal: 8, hitsHigh: 2, hitsMid: 3 }), { directory: root })
+    const rows = readFileSync(join(root, 'summary-202612.jsonl'), 'utf8').split('\n').filter(Boolean)
+      .map(line => JSON.parse(line) as RecordSlopSummaryRequest)
+    expect(rows.map(row => [row.chapter, row.hitsTotal])).toEqual([[1, 0], [2, 8]])
+  })
+
+  it('S2 · 写盘 / 建目录失败被吞：返回 success:false 且不抛', () => {
+    expect(recordAiSlopSummary(summary(), {
+      directory: tempDir(),
+      append: () => { throw new Error('EACCES: readonly') },
+    })).toEqual({ success: false, written: 0 })
+    expect(recordAiSlopSummary(summary(), {
+      directory: tempDir(),
+      ensureDir: () => { throw new Error('EPERM: mkdir') },
+    })).toEqual({ success: false, written: 0 })
   })
 })
