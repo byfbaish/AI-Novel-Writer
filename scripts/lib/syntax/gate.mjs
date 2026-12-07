@@ -11,8 +11,15 @@ export function round(value) {
 
 const CATEGORIES = [...new Set(RULES.map(rule => rule.category))].sort()
 
+/**
+ * 类别口径汇总：只要该类有一条 `tier: 'verdict'` 的规则，类别按 verdict 算；
+ * 全是 `report` 的类（含本卡新增的只出数读数规则 A4/B3/B4）一律 report。
+ * 这条保证「读数规则」不会因为落在 A/B 类里被抬成判定项。
+ */
 function declaredTier(category) {
-  return RULES.find(rule => rule.category === category)?.tier ?? 'report'
+  const rules = RULES.filter(rule => rule.category === category)
+  if (rules.length === 0) return 'report'
+  return rules.some(rule => rule.tier === 'verdict') ? 'verdict' : 'report'
 }
 
 export function evaluateGate(chapters) {
@@ -27,8 +34,10 @@ export function evaluateGate(chapters) {
   const decisions = new Map()
   const warnings = []
   for (const category of CATEGORIES) {
+    // 只出数的读数命中（`readingOnly`）不进误报闸门：闸门比的是判定项的两臂密度，
+    // 掺进读数会把既有 A/B 口径整体抬高，等于改口径。
     const countOf = (list) => list.reduce((total, chapter) => total
-      + chapter.hits.filter(hit => hit.category === category).length, 0)
+      + chapter.hits.filter(hit => hit.category === category && hit.readingOnly !== true).length, 0)
     const humanHits = countOf(humans)
     const aiHits = countOf(ais)
     const humanPer1k = humanChars === 0 ? 0 : (humanHits / humanChars) * 1000

@@ -4,6 +4,8 @@ import { keyEventCharTargetsText, keyEventsText } from '../../../shared/blueprin
 import { analyzeBlueprintVerbatimCopy } from '../../../shared/blueprint-verbatim-overlap'
 import { assertNotDegenerateVisibleText, findVisibleTextDegeneracies } from '../../../shared/visible-text-integrity'
 import { describeProseShapeViolation, measureProseShape } from '../../../shared/prose-shape'
+import { aiSlopPlatformOf, selectAiSlopLogEntries, scanAiSlopHits, toAiSlopLogEntries } from '../../../shared/ai-slop-scan'
+import { AI_SLOP_RULES_BLOCK_EN, AI_SLOP_RULES_BLOCK_ZH } from '../../../shared/ai-slop-rules'
 import { auditDraftHook } from '../../../shared/hook-payoff-audit'
 import { NAME_GRAZE_HINT_DEFAULT_ENABLED } from '../../../shared/hook-name-graze'
 import { summarizeDraftCopyFindings } from '../../../shared/hook-payoff-report'
@@ -662,7 +664,119 @@ ${chapterTimeContinuity('en-US')}` : ''}
   return { rules, authorItems: promptLanguageText(writingLanguage, zhItems, enItems) }
 }
 
-/** 自动续写与压缩修订共用的作者资料块：本章蓝图、全局写作要求、文风、小说配置事实与章节材料。 */
+/**
+ * 【叙述语域】块（CH1-K2）：语域声明 ＋ 成对示例，中英各一份。
+ *
+ * 为什么落在材料块而不是执行合同：写进执行合同要同步改审稿侧对照表与
+ * `review-execution-contract.test.ts` 里的条款计数，属契约级改动；本卡只改「默认值」。
+ * 为什么插在【文风要求】之前：紧随其后的【文风适用边界】写着「文风仅用于选择表达方式、
+ * 无需逐条强行兑现」，语域条款排在它之后会被读成文风偏好而降权。
+ *
+ * 口径：正面声明「叙述层用当代口语底盘」，不做禁令清单（作者写年代文、冷硬派时旧式腔正当，
+ * 禁词式清单会误伤，也会把已达标的对话一起改坏）；示例只作参照，不作模板。
+ *
+ * 补正 02（主人裁定）：改前样本换成第 1 章**真实问题句**，覆盖四类真病灶
+ * （倒装后置 / 散句残缺 / 惜墨式省略 / 线性平铺）。上一版的「旧式腔」例句文青含量不足、
+ * 是网文常用句式，拿它当反面样本会让模型以为「连这种都要改」。
+ * 逐条可追溯：`review/chapter1-critique-20261202.md` 的批语条号与件内行号见测试里的简短映射。
+ */
+const PROSE_REGISTER_BLOCK_ZH = `【叙述语域】
+本作叙述层以当代口语为基准：写眼前正在发生的事，用听一遍就懂的说法，把事讲清即算达标，讲好故事优先于句式与词汇。旧式书面腔与旧译腔的句式不作参照。下列示例是参照，不是模板，左边是原句，右边是应有的写法：
+- 原句（后置）「黄的。」→ 改法「碗是黄的。」
+- 原句（后置）「火苗他没往上递。」→ 改法「他没把火苗往上递。」
+- 原句（散句）「指缝里的锈蹭在袋面上，一道一道。」→ 改法「指缝里的铁锈在袋子上蹭出一道一道的痕迹。」
+- 原句（散句）「指腹上留了一层红」「没抹净」→ 改法「指腹上留了一层红，没抹净。」
+- 原句（省略）「怕割手。」→ 改法「他怕割手。」
+- 原句（平铺）「拎秤那只手把秤钩捏得死紧，钩尖在掌心里硌出一道印，硌完了才松开。」→ 改法「拎秤的手攥紧秤钩，钩尖硌着掌心，许久才松开，留下一道印。」
+
+`
+
+const PROSE_REGISTER_BLOCK_EN = `[Narrative register]
+The narrative layer uses the same contemporary spoken baseline as the dialogue: write what is happening now, in wording a listener understands the first time, and count the passage as clear once the event has landed. Telling the story well comes before sentence shape and vocabulary. Old-fashioned literary or translation-style phrasing is not the reference. The pairs below are reference points, not templates; left is the original line, right is how it should read:
+- Original (postposed) "Yellow." → Fix: "The bowl was yellow."
+- Original (postposed) "The flame, he did not pass up." → Fix: "He did not pass the flame up."
+- Original (fragmented) "Rust from between his fingers smeared on the bag, one streak after another." → Fix: "The rust between his fingers left streak after streak across the bag."
+- Original (fragmented) "A layer of red stayed on his fingertip." "Not wiped off." → Fix: "A layer of red stayed on his fingertip, not wiped off."
+- Original (elliptical) "Afraid of cutting his hand." → Fix: "He was afraid of cutting his hand."
+- Original (flat sequence) "The hand on the scale squeezed the hook dead tight, the tip pressed a mark into his palm, and only then did he let go." → Fix: "The hand on the scale tightened around the hook, the tip pressing into his palm; he let go only much later, leaving a mark."
+
+`
+
+/**
+ * 块头锚点：**只在行首**（`^` 或换行后，允许前导空白）出现时才算块头，否则返回 -1。
+ *
+ * 为什么不能 `indexOf` / `includes`：块正文里会引用别的块名（作者原文同样可能提到）。
+ * 首稿先插语域块、再插 AI 味块，第二次按 `indexOf` 找锚点会先命中正文里的引用，
+ * 于是整块规则被插进句子中间；用 `includes` 判「模板已带块头」则会让整块被静默跳过。
+ * （2026-12-06 实测缺陷，卡 `CARD-1206-BRACKET-TRUNC`。）
+ *
+ * 找不到行首块头时返回 -1，由调用方走「接在段末」退化分支；**不要退回 `lastIndexOf`**：
+ * 「行内块头只可能出现在块尾」只是当前拼接顺序的巧合，正文引用落在块尾时同样会落错。
+ */
+function headingOffsetInPrompt(prompt: string, heading: string): number {
+  const escaped = heading.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
+  const match = new RegExp(`(?:^|\\r?\\n)[ \\t]*${escaped}`, 'u').exec(prompt)
+  if (!match) return -1
+  // 匹配串 = 可选换行 + 前导空白 + 块名；插入点要落在块名首字符，不能落在换行 / 空白上。
+  return match.index + match[0].length - heading.length
+}
+
+/**
+ * 首稿请求的语域注入（补正 01）：把**同一份**语域块按「全局写作要求之后、文风要求之前」
+ * 的语序接进模板渲染结果。
+ *
+ * 首稿不走 `draftAuthorMaterialBlock`（那条只服务续写 / 压缩），文风段来自模板正文，
+ * 所以只能在组装处按同一语序插入：优先插在文风块头之前，其次插在文风边界块头之前；
+ * 作者改写过模板、两处块头都没有时，退化为接在模板段末尾——块仍在请求里，只降序不丢块。
+ * 模板哪天自己带上【叙述语域】，这里直接返回原文，不会重复装载。
+ */
+function injectProseRegisterIntoInitialPrompt(writingLanguage: WritingLanguage, prompt: string): string {
+  const heading = promptLanguageText(writingLanguage, '【叙述语域】', '[Narrative register]')
+  // 「模板自己带块头」必须是**行首块头**：正文里提到块名不算，否则整块会被静默跳过。
+  if (headingOffsetInPrompt(prompt, heading) >= 0) return prompt
+  const block = promptLanguageText(writingLanguage, PROSE_REGISTER_BLOCK_ZH, PROSE_REGISTER_BLOCK_EN)
+  const styleHeadings = writingLanguage === 'en-US'
+    ? ['[Writing style]', '[Writing-style applicability]']
+    : ['【文风要求（如有）】', '【文风要求】', '【文风适用边界】']
+  const insertAt = styleHeadings
+    .map(styleHeading => headingOffsetInPrompt(prompt, styleHeading))
+    .filter(index => index >= 0)
+    .sort((left, right) => left - right)[0]
+  if (insertAt === undefined) return `${prompt}\n\n${block.trimEnd()}`
+  return `${prompt.slice(0, insertAt)}${block}${prompt.slice(insertAt)}`
+}
+
+/**
+ * 首稿请求的【AI 味硬规则】注入（CARD-1205）。
+ *
+ * 与 `injectProseRegisterIntoInitialPrompt` **逐字同构**：同一组文风标题、同一个
+ * `indexOf` 排序、同一条退化分支，只把注入的块换成 `AI_SLOP_RULES_BLOCK_*`。
+ * 复用而不是另起一套判据，是为了两块永远落在同一条缝里。
+ *
+ * 语序靠调用顺序保证：`injectAiSlopRulesIntoInitialPrompt(.., injectProseRegisterIntoInitialPrompt(..))`
+ * ⇒ 语域块先落，AI 味块再插在同一个文风标题之前 ⇒ 结果必然是
+ * 【叙述语域】→【AI 味硬规则】→【文风要求】。**顺序不可交换**：
+ * 反过来的话两块都会挤在文风标题前、先后倒置，且 AI 味块会被读成语域的一部分。
+ *
+ * 模板自己带上块头时直接返回原文，不重复装载。
+ */
+function injectAiSlopRulesIntoInitialPrompt(writingLanguage: WritingLanguage, prompt: string): string {
+  const heading = promptLanguageText(writingLanguage, '【AI 味硬规则】', '[AI-slop hard rules]')
+  // 同上：正文引用块名不得让整块被跳过。
+  if (headingOffsetInPrompt(prompt, heading) >= 0) return prompt
+  const block = promptLanguageText(writingLanguage, AI_SLOP_RULES_BLOCK_ZH, AI_SLOP_RULES_BLOCK_EN)
+  const styleHeadings = writingLanguage === 'en-US'
+    ? ['[Writing style]', '[Writing-style applicability]']
+    : ['【文风要求（如有）】', '【文风要求】', '【文风适用边界】']
+  const insertAt = styleHeadings
+    .map(styleHeading => headingOffsetInPrompt(prompt, styleHeading))
+    .filter(index => index >= 0)
+    .sort((left, right) => left - right)[0]
+  if (insertAt === undefined) return `${prompt}\n\n${block.trimEnd()}`
+  return `${prompt.slice(0, insertAt)}${block}${prompt.slice(insertAt)}`
+}
+
+/** 自动续写与压缩修订共用的作者资料块：本章蓝图、全局写作要求、叙述语域、文风、小说配置事实与章节材料。 */
 function draftAuthorMaterialBlock(writingLanguage: WritingLanguage, material: {
   chapterInfo: WriterChapterInfo
   globalGuidance: string
@@ -711,7 +825,7 @@ ${blueprintJson}
 【全局写作要求】
 ${material.globalGuidance}
 
-【文风要求】
+${PROSE_REGISTER_BLOCK_ZH}${AI_SLOP_RULES_BLOCK_ZH}【文风要求】
 ${material.writingStyle || '（无）'}
 
 【文风适用边界】
@@ -730,7 +844,7 @@ ${blueprintJson}
 [Project-wide writing guidance]
 ${material.globalGuidance}
 
-[Writing style]
+${PROSE_REGISTER_BLOCK_EN}${AI_SLOP_RULES_BLOCK_EN}[Writing style]
 ${material.writingStyle || '(none)'}
 
 [Writing-style applicability]
@@ -1249,8 +1363,12 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
     // 材料内容一字不改，续写 / 压缩仍走 `chapterMaterials.text`（整包，含该块）。
     // 依据与改动范围见 docs/design/prompt/chapter-prompt-block-ordering-design.md 第 3 节 B1。
     // 2026-11-08：六项顺序不动，只在末尾（篇幅合同之后）追加显式任务锚点。
+    // 2026-12-03（补正 01）：语域块也要进首稿——首稿是最需要定档位的地方，
+    // 而它不走 `draftAuthorMaterialBlock`。这里在模板渲染结果上按同一语序插入。
+    // 2026-12-05（CARD-1205）：AI 味硬规则块紧跟语域块插同一条缝，**顺序不可交换**。
     const composeInitialPrompt = (reconciliationBlock: string) => [chapterMaterials.textWithoutPredecessor,
-      promptBuilder.build(), reconciliationBlock, authorItemsFallback, chapterMaterials.predecessorBlock,
+      injectAiSlopRulesIntoInitialPrompt(writingLanguage, injectProseRegisterIntoInitialPrompt(writingLanguage, promptBuilder.build())),
+      reconciliationBlock, authorItemsFallback, chapterMaterials.predecessorBlock,
       chapterLengthContract, chapterTaskAnchor]
       .filter(Boolean)
       .join('\n\n')
@@ -1316,6 +1434,10 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
       const disposeTraceScope = pushTraceScope(traceScope)
       let runtime: GenerationRuntime | null = null
       let cleanDraftText: string
+      // CARD-1205：扫描在「全文就绪」处算（与落库同一份正文），写盘在落库成功后一次写清。
+      // 声明在函数体级：计算在 `if (!alreadySaved)` 块内，写盘在 `draftPersisted = true` 之后，
+      // 两段之间要跨作用域保存，声明在块内就拿不到。
+      let slopScan: ReturnType<typeof scanAiSlopHits> | undefined
       let acknowledgedPreview = ''
       let replacingPreview = false
       let compositionVersion: DraftVisibleTextVersion = DRAFT_VISIBLE_TEXT_VERSION
@@ -1769,6 +1891,9 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
             ))
           }
         }
+        // CARD-1205 AI 味扫描：只算不写（落库成功后由下面 `draftPersisted` 之后一次写盘）。
+        // 位置与上面两处退化闸、形态读数同址：只有这里的 `cleanDraftText` 才是最终落库那一版。
+        slopScan = scanAiSlopHits(cleanDraftText)
       }
 
       // 落于数据库
@@ -1847,7 +1972,67 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
       }
       this.assertNotCancelled(context)
       draftPersisted = true
-      // D18-C3 · 照抄体检（产出层，只报不拦；2026-11-04 首轮接线）。
+      // CARD-1205 · AI 味扫描日志：落库成功后**一次写清**（`draftId` / `draftVersion` 已就位，不回填）。
+      // 旁路中的旁路：写盘失败只记一行，不改返回值、不重试、不落 recovery 候选。
+      // 空命中不发起 IPC —— 没命中的章不该在磁盘上留空文件，也不该多一次跨进程调用。
+      if (slopScan && slopScan.length > 0) {
+        try {
+          const selected = selectAiSlopLogEntries(slopScan, { chapterNumber: this.chapterInfo.chapterNumber })
+          const base = {
+            ts: new Date().toISOString(),
+            runId: context.runId,
+            batchId: this.batchId ?? null,
+            chapter: this.chapterInfo.chapterNumber,
+            draftId: createResult.id,
+            draftVersion: nextVersion,
+            source: 'write' as const,
+            modelId: workflowGenerationModelId(context) ?? 'unknown',
+            platform: aiSlopPlatformOf(architectureSource.rhythmProfile),
+          }
+          const receipt = await ipc.invokeWithProjectSession(projectSession, 'generation:record-slop-scan', {
+            entries: toAiSlopLogEntries(selected.entries, base),
+            high: toAiSlopLogEntries(selected.high, base),
+          })
+          if (!receipt?.success) throw new Error('AI_SLOP_SCAN_LOG_NOT_WRITTEN')
+        } catch {
+          callbacks.log(uiText(
+            'AI 味扫描日志写入失败（本次命中未保存）',
+            'AI-slop scan log write failed (this run\'s hits were not saved).',
+          ))
+        }
+      }
+      // SLOP-SUMMARY：每章一行摘要，**0 命中照写**——否则磁盘上「跑过且 0 命中」与「闸门没跑」
+      // 长得一样（实机 1206 第 1 章的观测缺口）。与上面逐条日志是两个 IPC，不合并；
+      // 同址（主进程 `recordAiSlopSummary` 复用 `resolveAiSlopLogDirectory`）、同旁路语义：
+      // 写盘失败只记一行，不改返回值、不重试、不落 recovery 候选。
+      // `slopScan` 未定义只发生在「续跑已有草稿」（`alreadySaved`，本进程没算过命中），那种情况
+      // 上一轮已经写过摘要，这里不重复写。
+      if (slopScan) {
+        try {
+          const summarySelection = selectAiSlopLogEntries(slopScan, { chapterNumber: this.chapterInfo.chapterNumber })
+          const receipt = await ipc.invokeWithProjectSession(projectSession, 'generation:record-slop-summary', {
+            ts: new Date().toISOString(),
+            chapter: this.chapterInfo.chapterNumber,
+            draftId: createResult.id,
+            draftVersion: nextVersion,
+            runId: context.runId,
+            batchId: this.batchId ?? null,
+            wordCount: countDraftUnits(cleanDraftText),
+            hitsTotal: slopScan.length,
+            hitsHigh: slopScan.filter(hit => hit.risk === 'high').length,
+            hitsMid: slopScan.filter(hit => hit.risk === 'mid').length,
+            suppressedMidFamilies: summarySelection.suppressedMidGroups,
+            modelId: workflowGenerationModelId(context) ?? 'unknown',
+            platform: aiSlopPlatformOf(architectureSource.rhythmProfile),
+          })
+          if (!receipt?.success) throw new Error('AI_SLOP_SUMMARY_LOG_NOT_WRITTEN')
+        } catch {
+          callbacks.log(uiText(
+            'AI 味扫描摘要写入失败（本章摘要未保存）',
+            'AI-slop scan summary write failed (this chapter\'s summary was not saved).',
+          ))
+        }
+      }
       // 判的是「正文末段是否把注入的钩子整句搬走」——只写步骤日志，不改稿、不阻断。
       try {
         // 专名表取本章蓝图 characters（就是注入 prompt 的那份）；取不到就关掉蹭线提示。

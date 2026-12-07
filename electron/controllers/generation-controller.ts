@@ -32,6 +32,7 @@ import type { GenerationKnowledgeSnapshot } from '../../src/shared/generation-kn
 import { withKnowledgeSourceGate } from '../services/knowledge-source-gate'
 import { KnowledgeBaseUnavailableError, knowledgeBaseLoader } from '../services/knowledge-base-loader'
 import { getEmbeddingConfig } from './kb-controller'
+import { recordAiSlopScan, recordAiSlopSummary } from '../services/ai-slop-scan-log'
 
 type Owner = ReturnType<typeof createMainGenerationOwner>
 type OwnerChannels = LegacyRosterGenerationChannels & GraphGenerationChannels & GenerationOwnerChannels & CharacterProposalChannels & FinalizedCharacterGenerationChannels & ReviewRevisionGenerationInvokeChannels & AgentGenerationChannels & ImportGenerationChannels & EditorInlineGenerationChannels & FinalizationGenerationChannels
@@ -53,6 +54,10 @@ function safeErrorClassName(value: string): string {
 function classifiedErrorMessage(error: unknown): string | null {
   if (!(error instanceof Error)) return null
   if (error.message === 'SOURCE_DRAFT_CHANGED') return error.message
+  // 卡 151fcb00 §3.1（判据 3）：上游定稿后又被改过 ⇒ 下游 `commit-draft` 永远抛这个码。
+  // 它必须**原样**到 renderer，界面的「重建第 N 章起」才点得出来；压成
+  // `GENERATION_REQUEST_FAILED:Error` 就等于让作者只看到「Error」两个字。
+  if (error.message === 'GENERATION_DRAFT_SOURCE_STALE') return error.message
   return /^(?:GENERATION|ROOT_BUDGET|ARTIFACT|MAIN|CHARACTER|FINALIZED_CHARACTER|LEGACY_ROSTER)_[A-Z_]+$/u.test(error.message)
     ? error.message
     : null
@@ -280,6 +285,11 @@ export function registerGenerationController(options: {
     return guardKnowledge(owner, context.draftSave.kind === 'current' ? undefined : context.knowledgeSnapshot, () => owner.commitDraft(request))
   })
   register('generation:read-context', 1, (owner, request) => owner.readContext(request.handle))
+  // CARD-1205：AI 味扫描日志落盘。旁路通道，不读 owner、不碰生成账本；
+  // 不新增任何权限声明，只沿用主进程既有写盘能力（裁定 R5）。
+  register('generation:record-slop-scan', 1, (_owner, request) => recordAiSlopScan(request))
+  // SLOP-SUMMARY：每章一行扫描摘要（0 命中也写）。同为旁路，不读 owner、不碰生成账本。
+  register('generation:record-slop-summary', 1, (_owner, request) => recordAiSlopSummary(request))
   register('generation:begin-batch', 1, (owner, request) => owner.beginBatch(request))
   register('generation:read-batch', 1, (owner, request) => owner.readBatch(request.batchId))
   register('generation:list-batches', 0, owner => owner.listBatches())

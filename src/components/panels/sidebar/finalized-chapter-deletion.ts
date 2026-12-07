@@ -53,7 +53,7 @@ function deletionSurfaceConfig(
         `Move “${displayName}” back to draft?\nThe manuscript stays in the draft box so you can edit and finalize again. The finalization receipt, chapter notes, character state, and this chapter's resource movements are dropped; the published manuscript file and knowledge document are cleaned up. Blueprints are untouched.`,
       ),
       confirmationTitle: text('退回草稿', 'Move back to draft'),
-      success: text(`已把「${displayName}」退回草稿`, `Moved “${displayName}” back to draft`),
+      success: text('已退回草稿（新版本），改完请重新定稿', 'Moved back to draft as a new version — edit it, then finalize again'),
       partialFailure: error => text(
         `已退回草稿，但派生投影仍待清理：${error}。请在正文章节下使用“重试清理”。`,
         `Moved back to draft, but derived projections still need cleanup: ${error}. Use “Retry cleanup” below Manuscript chapters.`,

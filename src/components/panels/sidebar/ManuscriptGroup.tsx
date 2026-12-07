@@ -21,12 +21,15 @@ import {
 
 import { openChapterFile } from './sidebar-file-openers'
 import { showSidebarMenu } from './sidebar-menu'
-import { useChapterStaleness } from './use-chapter-staleness'
+import { useChapterRebuildTarget, useChapterStaleness } from './use-chapter-staleness'
 import { chapterTitleCache, chapterTitleCacheKey } from './manuscript-title-cache'
 import {
   confirmLegacyKnowledgeAbsentAndContinue,
   deleteFinalizedChapter,
 } from './finalized-chapter-deletion'
+import { confirm } from '../../ui/Confirm'
+import { rebuildChaptersFrom } from '../../../services/chapter-rebuild'
+import BatchChapterCreationDialog from '../../dialogs/BatchChapterCreationDialog'
 
 type ManuscriptFileNode = FileNode & { chapterTitle?: string }
 
@@ -106,6 +109,10 @@ async function readChapterTitle(
 export default function ManuscriptGroup({ files, projectPath }: { files: ManuscriptFileNode[]; projectPath: string }) {
   /** P0-1：哪几章的前提已变（退回过更早的章之后）。 */
   const staleness = useChapterStaleness(projectPath)
+  /** 卡 151fcb00 §3.1：上游改过 ⇒ 下游草稿血缘过期时的重建出口。 */
+  const rebuildTarget = useChapterRebuildTarget(projectPath)
+  const [rebuildDialogStart, setRebuildDialogStart] = useState<number | null>(null)
+  const [rebuilding, setRebuilding] = useState(false)
 
 
   const [open, setOpen] = useState(true)
@@ -160,6 +167,49 @@ export default function ManuscriptGroup({ files, projectPath }: { files: Manuscr
     }
     toast.success(text(`已记录：第 ${chapterNumber} 章无需改动`, `Recorded: Chapter ${chapterNumber} needs no change`))
     globalEventBus.emit('CHAPTER_DELETION_UPDATED', { projectPath, projectSession: session })
+  }, [currentProject, projectPath, text])
+
+  /**
+   * 卡 151fcb00 §3.1：把第 N 章起仍在用的草稿转入历史，再把作者带到既有的
+   * 批量创作通道上按当前上游重写（不新造生成引擎、不绕过一致性预检与跨卷闸门）。
+   */
+  const rebuildFromChapter = useCallback(async (chapterNumber: number) => {
+    const session = captureProjectSession(currentProject)
+    if (!session || !isProjectSessionPath(session, projectPath)) return
+    const accepted = await confirm(text(
+      `把第 ${chapterNumber} 章起仍在用的草稿转入历史，并按当前上游重写？\n\n`
+        + '现有正文不会丢：它们会留在草稿箱的历史里，随时可以打开对照。',
+      `Move the drafts from chapter ${chapterNumber} onward into history and rewrite them against the current upstream?\n\n`
+        + 'Nothing is lost: they stay readable in the draft box history.',
+    ), {
+      title: text(`重建第 ${chapterNumber} 章起`, `Rebuild from chapter ${chapterNumber}`),
+      confirmText: text('转入历史并继续', 'Move to history and continue'),
+    })
+    if (!accepted || !isProjectSessionCurrent(session)) return
+    setRebuilding(true)
+    try {
+      const result = await rebuildChaptersFrom(session, chapterNumber)
+      if (!isProjectSessionCurrent(session)) return
+      if (!result.success) {
+        toast.error(text(
+          `重建没有开始：${result.error ?? '未知错误'}`,
+          `The rebuild did not start: ${result.error ?? 'unknown error'}`,
+        ))
+        return
+      }
+      toast.success(text(
+        `第 ${chapterNumber} 章起的旧稿已转入历史；接下来确认按新版重写`,
+        `Drafts from chapter ${chapterNumber} moved to history; confirm the rewrite next`,
+      ))
+      globalEventBus.emit('REFRESH_RESOURCE', {
+        resources: ['drafts', 'fileTree'],
+        projectPath,
+        projectSession: session,
+      })
+      setRebuildDialogStart(chapterNumber)
+    } finally {
+      if (isProjectSessionCurrent(session)) setRebuilding(false)
+    }
   }, [currentProject, projectPath, text])
 
   // 每次 files 变化时异步读取各文件标题（命中缓存的路径直接跳过 IPC）
@@ -342,6 +392,35 @@ export default function ManuscriptGroup({ files, projectPath }: { files: Manuscr
       </div>
       {open && (
         <div>
+          {rebuildTarget && (
+            <div
+              data-testid="chapter-rebuild-affordance"
+              className="flex items-start gap-1.5 py-1 pr-2"
+              style={{ paddingLeft: 30, color: 'var(--color-warning-text)' }}
+            >
+              <AlertTriangle size={11} style={{ flexShrink: 0, marginTop: 2 }} />
+              <div className="flex-1">
+                <div className="text-xs leading-snug">
+                  {text(
+                    `第 ${rebuildTarget.fromChapter - 1} 章定稿后又改过，第 ${rebuildTarget.fromChapter} 章起是按旧版写的。`
+                      + `点「重建第 ${rebuildTarget.fromChapter} 章起」可以照新版重写，现有正文留在历史里，不会丢。`,
+                    `Chapter ${rebuildTarget.fromChapter - 1} was edited after it was finalized, so the chapters from `
+                      + `${rebuildTarget.fromChapter} were written against the older text. "Rebuild from chapter `
+                      + `${rebuildTarget.fromChapter}" rewrites them against the new version; the current text is kept in history.`,
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="mt-1 flex items-center gap-1 rounded px-1.5 py-0.5 text-[0.7rem] hover:bg-[var(--color-hover)] disabled:opacity-60"
+                  disabled={rebuilding}
+                  onClick={() => void rebuildFromChapter(rebuildTarget.fromChapter)}
+                >
+                  <RotateCcw size={10} />
+                  {text(`重建第 ${rebuildTarget.fromChapter} 章起`, `Rebuild from chapter ${rebuildTarget.fromChapter}`)}
+                </button>
+              </div>
+            </div>
+          )}
           {incompleteDeletions.map(operation => {
             const requiresLegacyConfirmation = operation.legacyKnowledgeAuthorization === 'required'
             const details = [
@@ -482,6 +561,12 @@ export default function ManuscriptGroup({ files, projectPath }: { files: Manuscr
           )}
         </div>
       )}
+      {/* 归档完成后把作者带到既有的批量创作通道（章节范围由它自己按「第一张没有草稿的章」算）。 */}
+      <BatchChapterCreationDialog
+        isOpen={rebuildDialogStart !== null}
+        startChapterNumber={rebuildDialogStart}
+        onClose={() => setRebuildDialogStart(null)}
+      />
     </div>
   )
 }

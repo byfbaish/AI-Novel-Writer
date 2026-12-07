@@ -74,7 +74,7 @@ verdict_covered=3/49
 H: disabled (no phrase table)
 ```
 
-逐类闸门（带词表，human/1k vs ai/1k）：A 0.59 / 3.09 pass-report；B 1.76 / 9.27 pass-report；C 7.05 / 6.74 FAIL-report；D 0.59 / 0.56 FAIL-report；F 0 / 1.4 pass-verdict；G 0 / 1.4 pass-report；H 0 / 4.78 pass-verdict。
+逐类闸门（带词表，human/1k vs ai/1k；**表格行置空后重测**，修前读数见 §8.4）：A 0.59 / 3.13 pass-report；B 1.76 / 5.97 pass-report；C 7.05 / 6.83 FAIL-report；D 0.59 / 0.57 FAIL-report；F 0 / 1.42 pass-verdict；G 0 / 1.42 pass-report；H 0 / 4.84 pass-verdict。A/B 的 ai 侧回落在 §8.4 有解释：修前把盲评包文尾的填写表当正文读了进来。
 
 两点必须写明：
 
@@ -97,3 +97,45 @@ node scripts/syntax-check.mjs .runtime/res-eval/blind-eval-v1.md --extract-rejec
 十类定义取自 `.batch/night/reports/s1-syntax-check-design-20261127.md` 的逐类条目与收口表；C 出卡、J「连候选一起砍」、无词表必须打 `H: disabled (no phrase table)` 三条按 `s1-criteria-revision-20261127.md` 的裁定执行。派单引用的 `blind-eval-v1-synthesis-20261127.md` 在本工作树内未找到，故以设计件与裁定件为准。
 
 判据③的原始要求按裁定拆成 ③a（`verdict_covered`，唯一判罚项，门槛 ≥0.28）与 ③b（`covered`，A/B 读数，只作观察）；主人 2026-11-27 12:21 裁：判定集只有 H+F，A/B 降为读数、不进 prompt，本件读数同时给出两行。
+
+## 8. 扩三类读数：A 只出数 / B 清单形态 / F 跨章（2026-11-30）
+
+在既有十类之外加了三件**只给位置、不判好坏**的件。三类一律 `tier: report`，**不进 `verdict_covered`、不进误报闸门**；`verdict_covered` 仍只由 H＋F 决定（带词表 20/49 不变）。它们落在 `scripts/lib/syntax/rules.mjs` 的 `READING_RULES` 表里，与 `RULES` 分表存放（`RULES` 的长度被既有测试钉在 10，本卡不动既有断言）；跨章一件是独立模块 `scripts/lib/syntax/cross-chapter.mjs`。
+
+### 8.1 三件的计数口径（只写口径，不抄原句、不列词条）
+
+| 件 | 形态 | 输出 | 落点 |
+|---|---|---|---|
+| A 读数（含 A4） | 分句级：以 `，。！？…；：、` 与半角对应符切分，单位＝汉字数；分子＝单位数 ≤3 的分句 | `--stats` 每章一行给两组数：全部分句 `clauses/short`、叙述分句 `narr/shortNarr`，各自标 `denominator=all`／`denominator=narrative`，末尾给汇总行；A4 逐条给「章号｜句序号｜行号｜字数」，默认**含对白** | `rules.mjs`：`READINGS_CONSTANTS`／`CLAUSE_PATTERN`／`splitClauses`／`clauseReadings`／`a4` |
+| B3 顿号并列链 | 一句内 ≥3 个顿号并列项、每项 ≤4 单位，且全句不含主次连接词 | 句序号／行号／项数 | `rules.mjs`：`b3` |
+| B4 同构短分句链 | 连续 ≥3 个分句、每句 2–7 单位、首字相同、链内无连接词 | 首分句句序号／行号／链长；命中后跳过整条链，避免同一链重复报 | `rules.mjs`：`b4` |
+| F 跨章桥段重复 | 叙述动作分句（≥5 汉字且含动作动词字）两两求最长公共连续子串 L1；L1 ≥5、含动作动词字、非停用汉字 ≥2、章号不同即配对；L1 ≥8 记复制级，5–7 记改写级 | `章A:行 ↔ 章B:行` ＋ `l1`／`level`；按相似度降序，最多列 20 对，超出打 `pairs_truncated` 并打「共 N 对，已列前 20」 | `scripts/lib/syntax/cross-chapter.mjs` |
+
+`READINGS_CONSTANTS` 只固定「怎么数」（多少单位算短分句、几项算并列链、骨架取多长），**不含任何「多少算多」的比较**；判定面由主人另行给定，本卡不设。源码里检索 `threshold`／中文同名说法均为零命中。
+
+### 8.2 读数与判定在输出上物理分开
+
+- `--stats` 新增独立段 `readings (no verdict)`，逐章与汇总都在该段内；`covered=`／`verdict_covered=` 两行口径与位置不变。
+- `--json` 的 `readings[]` 每条带 `readingsOnly: true`，并增 `clause_count`／`narrative_clause_count`／`short_clause_count`／`narrative_short_clause_count`／`short_clause_ratio`／`narrative_short_clause_ratio`。
+- `hits[]` 增 `sentence_no`（章内句序号，1-based）与可选的 `clause_no`／`ruleId`／`narrative`／`readingOnly`；读数的命中 `tier` 恒为 `report`。
+- `document` 增 `pairs[]` 与 `pairs_truncated`；`--no-cross-chapter` 只清空 `pairs`，不动 `hits`。
+- `--narrative-only` 只切读数视角（只打 `denominator=narrative`），不改命中集合。
+
+### 8.3 本卡做不到的三点（别当已验证）
+
+1. **A 的占比不能跨稿当判据**：两套语料 8.9%／9.3%（同故事 11 章 9.9%）几乎持平，主人稿 13.5–15.6% 差 1.5 倍量级，章级区间两臂重叠。器件只能说「每章多少、在哪」，答不了「多少算多」。
+2. **B 的召回未证**：B3／B4 在盲评包 875 分句、同故事 11 章 2,194 分句上本轮实测均为 **0 命中**（设计包 §3.2 记 11 章样本 B3 曾 1 处，本卡未能复现，原因未定位，**标不确定**）。规则可写、可测、确定性可验，但「能不能抓到主人判的 ②B」要等主人稿复测。
+3. **F 只能给位置**：异源章之间不产出；同一故事 11 章 7 对**全部是改写级**（5–7 字骨架）、0 对复制级，且「人物习惯动作跨章复现」与「桥段复制」规则分不开。验收必须用同一故事 ≥3 章。
+
+### 8.4 顺带修的既有解析缺陷（判据 8）
+
+`scripts/lib/syntax/corpus.mjs` 的 `parseInputs` 原来只置空批语行与分隔行，**不置空 markdown 表格行**；盲评包文尾的填写表因此被当正文，竖线被切成 3 单位分句。修法：增 `TABLE_LINE`／`TABLE_RULE` 两条形态，与批语行一样置空、保行号。
+
+| 读数 | 修前（派单方实测基线，本卡未复测） | 修后（本卡实测） |
+|---|---|---|
+| 盲评包 A：`all` 分句 | 888 | **875** |
+| 盲评包 A：`short`（≤3 单位） | 92 | **80** |
+| 盲评包 B4 命中 | 1（伪） | **0** |
+
+同故事 11 章：`clauses=2194 short=217 (9.9%) | narr=1639 shortNarr=104 (6.3%)`；跨章 `pairs=7 (strong=0 weak=7)`。
+

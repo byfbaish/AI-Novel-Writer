@@ -271,9 +271,12 @@ export class ReviewChapterCommand extends ReviewRevisionCommand {
     const handle = params.context.mainGenerationRunHandle
     if (!artifact || !handle || recovery.latestArtifactFinishReason !== 'stop') throw new Error('GENERATION_REVIEW_ARTIFACT_REQUIRED')
     if (!prepared.context.recheck) parseReviewGenerationResult(this.stripThinkingTags(artifact.text), CURRENT_REVIEW_REPORT_VERSION)
-    return ipc.invokeWithProjectSession(requireWorkflowProjectSession(params.context), 'review-revision:commit-review', {
+    const receipt = await ipc.invokeWithProjectSession(requireWorkflowProjectSession(params.context), 'review-revision:commit-review', {
       contextId: prepared.contextId, handle,
       artifact: { artifactId: artifact.artifactId, revision: artifact.revision, textHash: artifact.textHash },
     })
+    // CARD-1205（裁定 R4 / R8）：出审稿报告也补扫，`source='review'`，回执后一次写清。
+    await this.recordRevisionSlopScan(receipt, params, prepared.modelId)
+    return receipt
   }
 }

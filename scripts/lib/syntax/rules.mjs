@@ -12,6 +12,72 @@
 
 export const RULESET_VERSION = '1.0.0'
 
+/**
+ * 读数口径常数：**口径常数，不是判据；判据由主人给，本卡不设。**
+ * 这里只固定「怎么数」（多少单位算短分句、几项算并列链、链内分句长度区间），
+ * 不做任何「命中数超过多少即判为问题」的比较——那属于卡面之外的裁定面。
+ * `scripts/lib/syntax/cross-chapter.mjs` 里有同名常量，只放跨章骨架那几项。
+ */
+export const READINGS_CONSTANTS = Object.freeze({
+  /** A4：单位数 ≤ 此值的分句计入短分句读数。 */
+  shortClauseUnits: 3,
+  /** B3：一句内顿号并列项最少条数。 */
+  b3MinItems: 3,
+  /** B3：并列项每项单位数上限。 */
+  b3MaxUnitsPerItem: 4,
+  /** B4：同构短分句链最少长度。 */
+  b4MinChain: 3,
+  /** B4：链内分句单位数下限。 */
+  b4MinUnits: 2,
+  /** B4：链内分句单位数上限。 */
+  b4MaxUnits: 7,
+})
+
+/** 分句切分：以中文逗号/顿号/分号/冒号/问叹号/省略号与半角对应符切，标点随前一段保留。 */
+export const CLAUSE_PATTERN = /[^，。！？…；：、,;:!?]+[，。！？…；：、,;:!?]*/gu
+
+/** B3/B4 判形态时要排除的主次连接词（有它们就不是「摊平的清单」）。 */
+const LIST_CONNECTORS = ['因为', '所以', '于是', '然后', '接着', '但', '却', '只是', '原来', '只', '才', '便', '倒']
+
+/** 把一句切成分句；零单位残片丢弃，分句序号按存活顺序 1-based。 */
+export function splitClauses(sentenceText) {
+  const clauses = []
+  const pattern = new RegExp(CLAUSE_PATTERN.source, 'gu')
+  let match
+  while ((match = pattern.exec(sentenceText.normalize('NFC'))) !== null) {
+    const raw = match[0]
+    const leading = raw.length - raw.trimStart().length
+    const trimmed = raw.trim()
+    const units = countUnits(trimmed)
+    if (units === 0) continue
+    clauses.push({
+      no: clauses.length + 1,
+      text: trimmed,
+      units,
+      colOffset: match.index + leading,
+      narrative: !DIALOGUE_MARKER.test(trimmed),
+    })
+  }
+  return clauses
+}
+
+/** 分句级读数：4 个计数 + 2 个占比（全部分句 / 叙述分句），分子是单位数 ≤ shortClauseUnits 的分句。 */
+export function clauseReadings(sentences) {
+  const clauses = sentences.flatMap(sentence => splitClauses(sentence.text))
+  const narrative = clauses.filter(clause => clause.narrative)
+  const short = clauses.filter(clause => clause.units <= READINGS_CONSTANTS.shortClauseUnits)
+  const narrativeShort = narrative.filter(clause => clause.units <= READINGS_CONSTANTS.shortClauseUnits)
+  const ratio = (numerator, denominator) => (denominator === 0 ? 0 : Math.round((numerator / denominator) * 1000) / 1000)
+  return {
+    clauseCount: clauses.length,
+    narrativeClauseCount: narrative.length,
+    shortClauseCount: short.length,
+    narrativeShortClauseCount: narrativeShort.length,
+    shortClauseRatio: ratio(short.length, clauses.length),
+    narrativeShortClauseRatio: ratio(narrativeShort.length, narrative.length),
+  }
+}
+
 /** 同 `src/shared/prose-shape.ts:115`。 */
 export const SENTENCE_PATTERN = /[^。！？…；!?;]+[。！？…；!?;]*/gu
 
@@ -161,6 +227,30 @@ export function a3(ctx) {
   return hits
 }
 
+/**
+ * A4（读数，tier=report）：逐个 ≤3 单位的分句出位置。
+ * 默认**含对白**（主人批语命中的正是引号内那一句）；位置四项＝章号/句序号/行号/字数。
+ * 只出数，不判好坏，也不产 violation。
+ */
+export function a4(ctx) {
+  const hits = []
+  ctx.sentences.forEach((sentence, index) => {
+    for (const clause of splitClauses(sentence.text)) {
+      if (clause.units > READINGS_CONSTANTS.shortClauseUnits) continue
+      const base = hit(ctx, index, 'A', 0.3, `A4:units=${clause.units} clause=${clause.no}`)
+      hits.push({
+        ...base,
+        col: sentence.col + clause.colOffset,
+        ruleId: 'A4',
+        clause_no: clause.no,
+        narrative: clause.narrative,
+        readingOnly: true,
+      })
+    }
+  })
+  return hits
+}
+
 /** B1：叙述句 2–6 字且无状语外壳。 */
 export function b1(ctx) {
   const hits = []
@@ -182,6 +272,85 @@ export function b2(ctx) {
     if (B_SHELL_MARKERS.some(marker => sentence.text.includes(marker))) return
     hits.push(hit(ctx, index, 'B', 0.35, `B2:units=${sentence.units}`))
   })
+  return hits
+}
+
+/**
+ * B3（读数，tier=report）：一句内 ≥3 个顿号并列项、每项 ≤4 单位，且整句无主次连接词。
+ * 只给位置（句序号/行号/项数），不判好坏。
+ */
+export function b3(ctx) {
+  const hits = []
+  ctx.sentences.forEach((sentence, index) => {
+    if (LIST_CONNECTORS.some(marker => sentence.text.includes(marker))) return
+    const items = sentence.text
+      .split('、')
+      .map(item => item.trim())
+      .filter(item => countUnits(item) > 0)
+    if (items.length < READINGS_CONSTANTS.b3MinItems) return
+    if (!items.every(item => countUnits(item) <= READINGS_CONSTANTS.b3MaxUnitsPerItem)) return
+    hits.push({
+      ...hit(ctx, index, 'B', 0.3, `B3:items=${items.length}`),
+      ruleId: 'B3',
+      item_count: items.length,
+      readingOnly: true,
+    })
+  })
+  return hits
+}
+
+/** 取分句首个可见字（跳过空白/标点/符号），用于「同构链首字相同」的比较。 */
+function firstVisibleChar(text) {
+  for (const char of text.normalize('NFC')) {
+    if (!/[\s\p{P}\p{S}]/u.test(char)) return char
+  }
+  return ''
+}
+
+function isB4Unit(clause) {
+  if (clause.units < READINGS_CONSTANTS.b4MinUnits || clause.units > READINGS_CONSTANTS.b4MaxUnits) return false
+  if (!firstVisibleChar(clause.text)) return false
+  return !LIST_CONNECTORS.some(marker => clause.text.includes(marker))
+}
+
+/**
+ * B4（读数，tier=report）：连续 ≥3 个分句同首字、每个 2–7 单位、链内无连接词。
+ * 命中后跳过整条链，避免同一条链反复报；只给首分句位置与链长。
+ */
+export function b4(ctx) {
+  const clauses = []
+  ctx.sentences.forEach((sentence, sentenceIndex) => {
+    for (const clause of splitClauses(sentence.text)) {
+      clauses.push({ clause, sentenceIndex, line_no: sentence.lineNo, col: sentence.col })
+    }
+  })
+  const hits = []
+  let index = 0
+  while (index < clauses.length) {
+    const head = clauses[index]
+    let length = isB4Unit(head.clause) ? 1 : 0
+    if (length === 1) {
+      const key = firstVisibleChar(head.clause.text)
+      while (index + length < clauses.length
+        && isB4Unit(clauses[index + length].clause)
+        && firstVisibleChar(clauses[index + length].clause.text) === key) {
+        length += 1
+      }
+    }
+    if (length >= READINGS_CONSTANTS.b4MinChain) {
+      hits.push({
+        ...hit(ctx, head.sentenceIndex, 'B', 0.3, `B4:chain=${length}`),
+        col: head.col + head.clause.colOffset,
+        ruleId: 'B4',
+        clause_no: head.clause.no,
+        chain_length: length,
+        readingOnly: true,
+      })
+      index += length
+    } else {
+      index += 1
+    }
+  }
   return hits
 }
 
@@ -296,6 +465,18 @@ export const RULES = [
   { id: 'H1', category: 'H', tier: 'verdict', evidence: '套路词组按篇计数：主人点名的高置信提示（本卡语料 v2 词表名家 0 / 生成 17）', impl: h1 },
 ]
 
+/**
+ * 读数规则（本卡扩的三类）：一律 `tier: 'report'`，不参与判定集、不参与误报闸门，
+ * 命中项带 `readingOnly: true`，在 `--stats` 里与判定项物理分段。
+ * 单列成表而不是塞进 `RULES`，是因为 `RULES` 的长度被既有测试钉在 10（本卡禁改既有断言）；
+ * 它们仍然是规则，只是「只出数」的规则。
+ */
+export const READING_RULES = [
+  { id: 'A4', category: 'A', tier: 'report', evidence: '≤3 单位分句的位置清单：只出数不判好坏（占比不能跨稿当判据）', impl: a4 },
+  { id: 'B3', category: 'B', tier: 'report', evidence: '顿号并列链：可核形态，只给位置（现有语料召回未证）', impl: b3 },
+  { id: 'B4', category: 'B', tier: 'report', evidence: '同构短分句链：可核形态，只给位置（现有语料召回未证）', impl: b4 },
+]
+
 /** 纯规则抓不到的三类，只留 schema 占位，不建空规则。 */
 export const UNSUPPORTED = [
   { category: 'E', reason: 'needs-spatial-model' },
@@ -303,10 +484,10 @@ export const UNSUPPORTED = [
   { category: 'J', reason: 'needs-syntax' },
 ]
 
-/** 跑全部规则；`categories` 可限子集（如只跑判定项）。 */
+/** 跑全部规则（含只出数的读数规则）；`categories` 可限子集（如只跑判定项）。 */
 export function runRules(ctx, categories = null) {
   const hits = []
-  for (const rule of RULES) {
+  for (const rule of [...RULES, ...READING_RULES]) {
     if (categories && !categories.includes(rule.category)) continue
     hits.push(...rule.impl(ctx))
   }

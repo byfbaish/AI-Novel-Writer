@@ -6,6 +6,7 @@ import type {
   DeleteFinalizedChapterRequest,
 } from '../../src/shared/chapter-deletion'
 import { ChapterDeletionRepository } from '../repositories/chapter-deletion-repository'
+import { DraftRepository } from '../repositories/draft-repository'
 import { FinalizationRepository } from '../repositories/finalization-repository'
 import { PostProcessRepository } from '../repositories/post-process-repository'
 import { knowledgeBaseLoader } from './knowledge-base-loader'
@@ -20,6 +21,26 @@ import { readPortableRuntimeFreeze } from './portable-runtime-freeze'
 export interface ChapterDeletionProjectionCleaner {
   removeManuscript(projectRoot: string, targetFileName: string): Promise<void>
   removeKnowledgeDocument(projectRoot: string, documentId: string): Promise<void>
+}
+
+/** 「重建第 N 章起」的收据（卡 151fcb00 §3.1）。 */
+export interface ChapterRebuildResult {
+  success: boolean
+  /** 本次重建的起始章（界面按它复查「重建第 N 章起」）。 */
+  rebuildFromChapter?: number
+  /** 实际被转入历史的最后一章；没有草稿可归档时为 undefined。 */
+  throughChapter?: number
+  archivedDraftIds?: number[]
+  error?: string
+}
+
+/** 「退回草稿」的收据（卡 151fcb00 §3.2）：多带一个新承接行的 id。 */
+export interface ChapterRevertResult extends ChapterDeletionResult {
+  /**
+   * 作者退回后**应当编辑的那一行**（新版本草稿）。
+   * 旧行已转入历史、正文与哈希永久冻结；界面若仍拿着旧 id 让作者编辑，就会被归档守卫拒掉。
+   */
+  restoredDraftId?: number
 }
 
 export interface ChapterDeletionServiceOptions {
@@ -113,9 +134,9 @@ export class ChapterDeletionService {
   async revert(
     projectRoot: string,
     request: DeleteFinalizedChapterRequest,
-  ): Promise<ChapterDeletionResult> {
+  ): Promise<ChapterRevertResult> {
     const replayed = await this.resumeExistingOperation(projectRoot, request, '退回草稿请求与已冻结操作身份不匹配', true)
-    if (replayed) return replayed
+    if (replayed) return this.withRestoredDraftId(replayed, request)
     /**
      * 旧定稿（无可验证的知识文档 ID）**不开退回通道**。
      *
@@ -144,7 +165,25 @@ export class ChapterDeletionService {
       if (reserved) releaseManuscriptDeletionReservation(projectRoot, reserved)
       throw error
     }
-    return this.resume(projectRoot, begun.operationId)
+    return this.withRestoredDraftId(await this.resume(projectRoot, begun.operationId), request)
+  }
+
+  /**
+   * 退回成功后，把「作者该编辑的那一行」一并返回（卡 151fcb00 §3.2）。
+   *
+   * 退回走的是派生新版本行：旧行归档、正文冻结，可编辑的只有新行。界面若继续拿请求里的
+   * 旧 draft id 去开编辑器，会撞上归档守卫（`DRAFT_ARCHIVED_IMMUTABLE`）；所以由主进程直接
+   * 告诉它新 id，而不是让界面自己猜「同章 version = max」。
+   */
+  private withRestoredDraftId(
+    result: ChapterDeletionResult,
+    request: DeleteFinalizedChapterRequest,
+  ): ChapterRevertResult {
+    if (!result.success) return result
+    const successor = DraftRepository.getLatestByChapter(request.chapterNumber)
+    return successor && successor.id !== request.draftId
+      ? { ...result, restoredDraftId: successor.id }
+      : result
   }
 
   /**
@@ -234,6 +273,30 @@ export class ChapterDeletionService {
   listIncomplete(projectRoot: string): ChapterDeletionOperation[] {
     const freeze = readPortableRuntimeFreeze(projectRoot)
     return ChapterDeletionRepository.listIncomplete().filter(operation => !freeze.isFrozen('chapter_deletion_operations', operation.operationId))
+  }
+
+  /**
+   * 「重建第 N 章起」（卡 151fcb00 §3.1 的 (c) 出口）。
+   *
+   * 只做**归档半边**：把第 N 章起仍在用的草稿转入历史（正文不删），随后由作者在
+   * 既有的「批量创作」通道上按当前上游重写 —— 本卡不新造生成引擎，也不绕过
+   * 既有的一致性预检与跨卷交接闸门。
+   *
+   * 已定稿章不在这里动：定稿是事实，要改必须走「退回草稿」（§3.2）。
+   */
+  rebuildFrom(chapterNumber: number): ChapterRebuildResult {
+    if (!Number.isSafeInteger(chapterNumber) || chapterNumber < 1) {
+      return { success: false, error: `重建起始章号无效：${String(chapterNumber)}` }
+    }
+    const archived = DraftRepository.archiveActiveFrom(chapterNumber)
+    return {
+      success: true,
+      rebuildFromChapter: chapterNumber,
+      throughChapter: archived.length > 0
+        ? archived[archived.length - 1].chapterNumber
+        : undefined,
+      archivedDraftIds: archived.map(row => row.draftId),
+    }
   }
 
   /**

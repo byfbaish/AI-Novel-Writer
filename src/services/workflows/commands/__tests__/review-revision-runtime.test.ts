@@ -56,7 +56,9 @@ type CanonFixture = {
   characterStates?: string
 }
 
-function setup(responses: Response[], projections: FinalizedContinuityProjection[] = [], activeSource = source, canon: CanonFixture = {}) {
+function setup(responses: Response[], projections: FinalizedContinuityProjection[] = [], activeSource = source, canon: CanonFixture = {},
+  /** CARD-1205：AI 味扫描日志通道（`generation:record-slop-scan`）的行为；缺省成功回执。 */
+  slopLog: 'ok' | 'throw' = 'ok') {
   let saveFailures = 0
   let writes = 0
   let current = { ...activeSource }
@@ -103,6 +105,12 @@ function setup(responses: Response[], projections: FinalizedContinuityProjection
   const invoke = vi.fn(async (channel: string, ...args: unknown[]) => {
     if (channel === 'prompt:load-global') return { templates: [], diagnostics: [] }
     if (channel === 'fs:check-exists') return false
+    // CARD-1205：修稿链补扫走的旁路通道。缺省成功，要测失败用 `slopLog = 'throw'`。
+    if (channel === 'generation:record-slop-scan') {
+      if (slopLog === 'throw') throw new Error('synthetic slop log failure')
+      const request = args[0] as { entries: unknown[]; high: unknown[] }
+      return { success: true, written: request.entries.length, writtenHigh: request.high.length }
+    }
     return fixture.invoke(channel, ...args)
   })
   vi.stubGlobal('window', { aiNovelAPI: { invoke } })
@@ -1010,3 +1018,56 @@ describe('P2-1 连续性核对基准（四类登记 + 人物状态转移进审�
       .toBe(true)
   })
 })
+
+describe('CARD-1205 · 修稿链补扫（commit-revision 回执之后）', () => {
+  const slopLogCalls = (invoke: ReturnType<typeof vi.fn>) =>
+    invoke.mock.calls.filter(([channel]) => channel === 'generation:record-slop-scan')
+  type SlopRequest = { entries: Array<Record<string, unknown>>; high: Array<Record<string, unknown>> }
+
+  it('T11 · 出新稿（revise）：回执后补扫一次，draftId/version 取底稿，source=revise，带修订 id 与序号', async () => {
+    const content = `他深吸一口气。${'修'.repeat(400)}。`
+    const f = setup([{ content, finishReason: 'stop' }])
+    await expect(f.command('refine-draft').execute(f.args)).resolves.toBe(content)
+
+    const calls = slopLogCalls(f.invoke)
+    expect(calls).toHaveLength(1)
+    const request = calls[0]![1] as SlopRequest
+    const all = [...request.entries, ...request.high]
+    expect(all.length).toBeGreaterThan(0)
+    for (const entry of all) {
+      expect(entry).toMatchObject({
+        chapter: 1, draftId: 1, draftVersion: 1, source: 'revise', revisionId: 9, revisionIndex: 2, platform: null,
+      })
+    }
+    // `深吸一口气` 是 high（B1-21）⇒ 走 high 文件，逐章 entries 里不许出现 high。
+    expect(request.high.map(entry => entry.patternId)).toContain('B1-21')
+    expect(request.entries.every(entry => entry.risk !== 'high')).toBe(true)
+  })
+
+  it('T11b · 出审稿报告（review）同样补扫，source=review', async () => {
+    // 命中必须落在报告重建后仍保留的字段里：summary 在「有目标未达成 / 待核实」时会被主流程改写，
+    // 而 items 会原样带进落库正文（既有用例 :136 已钉住这一条）。
+    const reportWithSlop = JSON.stringify({
+      summary: '逐项核对完成。',
+      items: [{ category: '连续性', severity: 'pass', description: '他深吸一口气，逐项核对完成。' }],
+    })
+    const f = setup([{ content: reportWithSlop, finishReason: 'stop' }])
+    await f.command('review-chapter').execute(f.args)
+
+    const calls = slopLogCalls(f.invoke)
+    expect(calls).toHaveLength(1)
+    const request = calls[0]![1] as SlopRequest
+    const all = [...request.entries, ...request.high]
+    expect(all.length).toBeGreaterThan(0)
+    for (const entry of all) expect(entry).toMatchObject({ source: 'review', draftId: 1, draftVersion: 1 })
+  })
+
+  it('T12 · 扫描通道抛错不影响修稿返回', async () => {
+    const content = `他深吸一口气。${'修'.repeat(400)}。`
+    const f = setup([{ content, finishReason: 'stop' }], [], source, {}, 'throw')
+    await expect(f.command('refine-draft').execute(f.args)).resolves.toBe(content)
+    expect(f.writes()).toBe(1)
+    expect(slopLogCalls(f.invoke)).toHaveLength(1)
+  })
+})
+

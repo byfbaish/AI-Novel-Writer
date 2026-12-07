@@ -1,0 +1,21 @@
+# CH1-K1 numstat @ 2026-12-02 17:20:06 / HEAD f61b69049 / branch card/ch1-object-state
+
+## git status --porcelain
+ M electron/services/review-revision-context.ts
+ M src/services/consistency-preflight.ts
+?? .batch/night/staging/ch1-k1-numstat.txt
+?? src/shared/__tests__/object-state-consistency.test.ts
+?? src/shared/object-state-consistency.ts
+
+## git diff --stat
+ electron/services/review-revision-context.ts | 26 +++++++++++++++++++++++++-
+ src/services/consistency-preflight.ts        | 24 ++++++++++++++++++++++++
+ 2 files changed, 49 insertions(+), 1 deletion(-)
+
+## git diff --numstat
+25	1	electron/services/review-revision-context.ts
+24	0	src/services/consistency-preflight.ts
+
+## 未跟踪新增文件（不计入 git diff，故单列行数）
+-	-	447	src/shared/object-state-consistency.ts
+-	-	147	src/shared/__tests__/object-state-consistency.test.ts
