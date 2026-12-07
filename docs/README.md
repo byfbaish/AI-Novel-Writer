@@ -60,6 +60,7 @@ docs/
 | ~~把活派给 DeepSeek Harness~~（**2026-11-09 退役：DSH 升为中控**，人直接在 `develop` 跟它对话；`wt-3` 已清空） | [`agents/dsh-channel.md`](agents/dsh-channel.md) —— **保留为历史记录**：`dsh-task.mjs` 命令与退出码 · `--patch` 锁模型 · §7 已验证/未验证 · **§11 退役记录与三条首仗教训**（无头完成声明不可采信 / 禁自证文件 / 免费额度墙） |
 | **让外部 agent 自己来认领看板任务**（同机、拉取式、干完交 review 不自结算） | [`agents/task-board-channel.md`](agents/task-board-channel.md) —— `dsh-task-board` CLI/MCP · 发布约定 · 各 harness 接入片段 · 退出码与让位规则 · **§5.1 禁自结算** |
 | **多 agent 并行改代码**（worktree 隔离 / 端口写死 / Master 合并） | [`agents/worktree-parallel.md`](agents/worktree-parallel.md) —— 槽位表（5180/9222 · 5181/9223 · 5182/9224 · 5183/9225）· **§3.1 固定归属**（develop=中控 DSH · wt-1=豆包 · wt-2=WorkBuddy · wt-3=空闲待回收）· 三条隔离机制 · 禁 `test:node` 等红线 |
+| **切分支 / 合并 / 卡收口**（分支名从哪来、worktree 怎么删） | [`agents/branch-and-merge-workflow.md`](agents/branch-and-merge-workflow.md) —— 主线 `exp/resource-ledger` · 分支名单点来源 `git config awn.mainBranch` · 验收在卡分支 · `--no-ff` 保分支头 sha · **收口四件事**（合并/push/删分支/删 worktree）· worktree 只准 `git worktree remove` · 在飞卡上限 3 |
 | **放文档 / 归档文档 / 判断该不该新建一份** | [`agents/documentation-charter.md`](agents/documentation-charter.md) —— 四层模型 + 单一事实源 + 完成定义 + 反例库 + **§12 规则分档** |
 | **查某条规则还失效吗 / 它凭什么占注意力** | [`agents/rule-registry.md`](agents/rule-registry.md) —— 40 余条规则逐条登记档位（T0/T1/T2/T3）· 失败形态 · 触发时机 · 闸门有无 · 5 条闸门缺口 |
 | **要跑某个构建/验收/运维脚本，或想知道「改完这个该跑什么」** | [`../scripts/README.md`](../scripts/README.md) —— 按用途分类 + 「何时跑」+ 谁调用（npm script / CI / 手工） |
