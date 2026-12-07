@@ -1922,8 +1922,8 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
         if (castAdvisory) {
           const cast = castAdvisory.names.join('、')
           callbacks.log(uiText(
-            `第 ${writerChapterInfo.chapterNumber} 章：开篇出场人物 ${castAdvisory.count} 人（${cast}），参考：开篇同场建议不超过 ${OPENING_CAST_ADVISORY_THRESHOLD - 1} 人`,
-            `Chapter ${writerChapterInfo.chapterNumber}: ${castAdvisory.count} characters appear in the opening (${castAdvisory.names.join(', ')}); reference: keep the opening scene to ${OPENING_CAST_ADVISORY_THRESHOLD - 1} or fewer.`,
+            `第 ${writerChapterInfo.chapterNumber} 章：本章出场角色 ${castAdvisory.count} 人（${cast}），参考：开篇建议精简上场人物`,
+            `Chapter ${writerChapterInfo.chapterNumber}: ${castAdvisory.count} characters appear in this chapter (${castAdvisory.names.join(', ')}); reference: keep the opening cast lean.`,
           ))
         }
       }
