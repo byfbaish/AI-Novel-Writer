@@ -307,6 +307,18 @@ export class FinalizationRepository {
       if (draft.status === 'finalized') {
         throw new Error('草稿已定稿但缺少可恢复发布记录')
       }
+      // 卡 151fcb00 §3.2（新产品规则）：定稿过的正文不能原地改写。
+      // 退回草稿会把旧行归档、另起一版给作者改；归档行若还能被定稿写回 body，
+      // 下游记着的旧哈希就被悄悄换掉了（实机 live-run-1130 第 6 章即由此永久卡死）。
+      if (draft.status === 'archived') {
+        throw Object.assign(
+          new Error(
+            '这一稿的正文已定稿过，只读留档，不能原地改写；'
+            + '请先在草稿箱「退回草稿」，改完再重新定稿',
+          ),
+          { code: 'FINALIZATION_DRAFT_BODY_IMMUTABLE' as const },
+        )
+      }
 
       const replacesFinalized = db.prepare(`
         SELECT 1 FROM drafts

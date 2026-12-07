@@ -92,3 +92,61 @@ export function chapterStaleness(
 export function isStaleChapter(result: ChapterStaleness): boolean {
   return result.state === 'stale'
 }
+
+// ===== 重建出口（卡 151fcb00 §3.1）=====
+
+/** 列表页手上的一行判定（与 `db:chapter-staleness-list` 的返回同形）。 */
+export interface ChapterStalenessEntryInput {
+  chapterNumber: number
+  state: ChapterStalenessState
+  staleFromChapter: number | null
+}
+
+/** 草稿箱手上的一行元数据里与血缘有关的部分（与 `DraftMeta` 同形）。 */
+export interface DraftStalenessInput {
+  chapterNumber: number
+  status: string
+  dependenciesStale: boolean
+}
+
+export interface ChapterRebuildTarget {
+  /** 重建的起始章（文案里的「重建第 N 章起」）。 */
+  fromChapter: number
+  /** 这一轮脏到的最后一章（中间没有更脏的草稿时等于 `fromChapter`）。 */
+  throughChapter: number
+}
+
+/**
+ * 算出「从第几章起重建」，没有可重建的东西时返回 `null`。
+ *
+ * 两个来源**必须一起看**，只取一个都会漏：
+ * - 已定稿章的派生过期（`state === 'stale'`）⇒ 从它记录的水位起重建；
+ * - **草稿**的血缘过期（`dependenciesStale`）—— 实机 live-run-1130 正是这种：
+ *   第 5 章还没定稿，界面上根本没有「派生过期」的徽标，但它的
+ *   `source_dependencies` 冻结的是第 4 章改动前的哈希，第 6 章因此永远 commit 不过。
+ *
+ * 已定稿 / 已归档的草稿不算候选：它们要么是事实（改它必须先退回草稿），
+ * 要么已经在历史里，重建不需要再动。
+ */
+export function chapterRebuildTarget(
+  chapters: readonly ChapterStalenessEntryInput[],
+  drafts: readonly DraftStalenessInput[],
+): ChapterRebuildTarget | null {
+  const candidates: number[] = []
+  for (const chapter of chapters) {
+    if (chapter.state !== 'stale') continue
+    const from = chapter.staleFromChapter
+    candidates.push(
+      Number.isSafeInteger(from) && (from as number) >= 1 ? (from as number) : chapter.chapterNumber,
+    )
+  }
+  for (const draft of drafts) {
+    if (!draft.dependenciesStale) continue
+    if (draft.status === 'finalized' || draft.status === 'archived') continue
+    candidates.push(draft.chapterNumber)
+  }
+  if (candidates.length === 0) return null
+  const fromChapter = Math.min(...candidates)
+  const throughChapter = Math.max(...candidates.filter(value => value >= fromChapter))
+  return { fromChapter, throughChapter }
+}
