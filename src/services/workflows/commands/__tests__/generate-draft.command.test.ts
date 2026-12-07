@@ -42,6 +42,8 @@ import {
   previousChapterEnding,
   sanitizeDraftText,
   synopsisSettingSectionsForDraft,
+  measureDialogueFreeParagraphs,
+  dialogueFreeParagraphAdvisory,
   type GenerateDraftCommandDependencies,
 } from '../generate-draft.command'
 import { assembleChapterMaterials } from '../../chapter-materials'
@@ -83,6 +85,29 @@ describe('headingIndexRaw · 块头定位', () => {
 
   it('完全没有该块名：返回 -1', () => {
     expect(headingIndexRaw('正文里没有任何块头', '【本章篇幅合同】')).toBe(-1)
+  })
+})
+
+describe('CARD-1207-PARA-DIALOGUE · 整段无对白计数（advisory 不拦生成）', () => {
+  it('一段有对白、一段没有：比例 1/2', () => {
+    const text = '他把碗放下，没抬头。\n\n“多少钱？”\n'
+    expect(measureDialogueFreeParagraphs(text)).toEqual({ total: 2, withoutDialogue: 1 })
+  })
+
+  it('超长单段仍按空行切，不按句切：整段算 1 段', () => {
+    const text = '他走了一路，风从巷口灌进来。'.repeat(120)
+    expect(measureDialogueFreeParagraphs(text)).toEqual({ total: 1, withoutDialogue: 1 })
+  })
+
+  it('全是有对白的段落：无对白 0 段', () => {
+    const text = '“一。”\n\n“二。”\n'
+    expect(measureDialogueFreeParagraphs(text).withoutDialogue).toBe(0)
+  })
+
+  it('第 4 章不出 advisory；第 1 章出，且给百分比', () => {
+    const text = '他把碗放下，没抬头。\n\n“多少钱？”\n'
+    expect(dialogueFreeParagraphAdvisory(4, text)).toBeNull()
+    expect(dialogueFreeParagraphAdvisory(1, text)).toEqual({ withoutDialogue: 1, total: 2, percent: 50 })
   })
 })
 

@@ -307,6 +307,30 @@ type WriterChapterInfo = Omit<Pick<ChapterInfo,
 >, 'keyEvents'> & { keyEvents: string }
 
 /** Keep workflow metadata out of both initial and continuation writer prompts. */
+/**
+ * CARD-1207-PARA-DIALOGUE：整段无对白的段落计数（开篇参考，只记日志不拦生成）。
+ *
+ * 段落按空行切（连续空行算一次）；「有对白」＝段落里出现中文引号或英文双引号。
+ * 为什么只报第 1–3 章：番茄那批经验只在开篇成立，后文整段描写是常态，报了也是噪声。
+ * 为什么是 advisory 而不是闸门：模型不听话时，拦下来只会逼作者重跑，作者要的是提示。
+ */
+export function measureDialogueFreeParagraphs(text: string): { total: number; withoutDialogue: number } {
+  const paragraphs = text.split(/\n\s*\n/).map(paragraph => paragraph.trim()).filter(Boolean)
+  const withoutDialogue = paragraphs.filter(paragraph => !/[“”"「」]/.test(paragraph)).length
+  return { total: paragraphs.length, withoutDialogue }
+}
+
+/**
+ * CARD-1207-PARA-DIALOGUE：把计数翻成一行 advisory；不该报的时候返回 null。
+ * 抽成纯函数是为了让「第 4 章不报」这一条能单测，不必起整条生成链。
+ */
+export function dialogueFreeParagraphAdvisory(chapterNumber: number, text: string): { withoutDialogue: number; total: number; percent: number } | null {
+  if (chapterNumber > 3) return null
+  const { total, withoutDialogue } = measureDialogueFreeParagraphs(text)
+  if (withoutDialogue === 0 || total === 0) return null
+  return { withoutDialogue, total, percent: Math.round(withoutDialogue / total * 100) }
+}
+
 function toWriterChapterInfo(chapterInfo: ChapterInfo): WriterChapterInfo {
   return {
     chapterNumber: chapterInfo.chapterNumber,
@@ -1836,6 +1860,14 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
           callbacks.log(uiText(
             `  与本章必需事件连续重合 ${blueprintCopy.runs.length} 处，共 ${blueprintCopy.coveredUnits} 字（${Math.round(blueprintCopy.ratio * 100)}%）`,
             `  Verbatim overlap with the chapter's required events: ${blueprintCopy.runs.length} run(s), ${blueprintCopy.coveredUnits} units (${Math.round(blueprintCopy.ratio * 100)}%)`,
+          ))
+        }
+        // CARD-1207-PARA-DIALOGUE：开篇整段无对白只记日志（advisory），不拦生成。
+        const dialogueAdvisory = dialogueFreeParagraphAdvisory(writerChapterInfo.chapterNumber, cleanDraftText)
+        if (dialogueAdvisory) {
+          callbacks.log(uiText(
+            `第 ${writerChapterInfo.chapterNumber} 章：整段无对白的段落 ${dialogueAdvisory.withoutDialogue}/${dialogueAdvisory.total}（${dialogueAdvisory.percent}%），参考：开篇建议每段至少一句对白`,
+            `Chapter ${writerChapterInfo.chapterNumber}: ${dialogueAdvisory.withoutDialogue}/${dialogueAdvisory.total} paragraphs (${dialogueAdvisory.percent}%) carry no dialogue; reference: opening chapters read better with at least one line per paragraph.`,
           ))
         }
       }
