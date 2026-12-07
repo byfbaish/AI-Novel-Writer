@@ -24,7 +24,7 @@
 
 1. **授权边界**：开工先写一句 `本轮授权：<只读 / 只计划 / 可改码 / 可提交 / 可推送>`；**未明说不做善意推断，按最窄执行**；越界先问一句（细则 → charter §7 第 0 步）。
 2. **先讨论再落地**：规则、层级、契约、格式的改动先给方案等点头——一次成型必偏。
-3. **不猜根因**：先取证（代码 / 日志 / trace）再改；测试失败先 `git stash` 对照确认是否既有红。
+3. **不猜根因**：先取证（代码 / 日志 / trace）再改；测试失败先 `git stash` 对照确认是否既有红；引用上游 issue 编号 / 修复状态先查当前状态，不凭记忆断言。
 4. **干完 ≠ 完成**：不自己宣布完成，交**上下文隔离**的子 agent 审（只给要求 / 交付 / 判定线）；签字必须换身份。
 5. **同提交同步文档**：改代码那次提交里同步设计稿 / ADR / 台账；提交前 `pnpm check:fast`。
 6. **提请裁定用产品语言**：讲流程 / 卡点 / 意图 / 后果，代码只作证据；见「非此即彼」先查单选前提。
@@ -44,9 +44,7 @@ pnpm check:fast                                  # 闸门：typecheck + 文档�
 pnpm check:full                                  # 再加 lint + 全量测试（慢，手动）
 node scripts/check-doc-placement.mjs --status-of "期 2"   # 收口：把写着该期的位置列全
 ```
-
 ## 4. 要做什么 → 先读什么
-
 > 本机工作记忆在 `.workbuddy/memory/`（**不入库，换机不跟随**）：注入层 `MEMORY.md` + 主题卷 `notes/*.md` + 日志 `YYYY-MM-DD.md`。
 
 | 你要做 | 先读 |
@@ -57,5 +55,6 @@ node scripts/check-doc-placement.mjs --status-of "期 2"   # 收口：把写着�
 | 动蓝图 / 正文 / 字数 / 弧光 | `notes/generation-pipeline.md` · `notes/prompt-engineering.md` |
 | 加列 / 迁移 / 查库 | `notes/data-and-schema.md` · `notes/upstream-invalidation.md` §5（两处黑名单） |
 | 找接下来做什么 | [`plans/prompt-assembly-backlog.md`](docs/plans/prompt-assembly-backlog.md) 顶部优先级表 |
-| 把活派给外部 agent | [`worktree-parallel.md`](docs/agents/worktree-parallel.md) + `docs/agents/{copilot,workbuddy,doubao,task-board}-channel.md`；任务书里写明**不用交互式提问**，卡点走 relay 投 `bridge\to-owner`；状态靠 relay 推送，**不起轮询监督任务** |
+| 把活派给外部 agent | [`worktree-parallel.md`](docs/agents/worktree-parallel.md) + `docs/agents/{copilot,workbuddy,doubao,task-board}-channel.md`；任务书里写明**不用交互式提问**，卡点走 relay 投 `bridge\to-owner`；状态靠 relay 推送，**不起轮询监督任务**；**长活派单带 `--no-wait --signal`**（阻塞式 `task` 确认红线就提前返回、不叫醒你）；**推理强度写死明确档位、不用自动** |
+| 切分支 / 合并 / 卡收口 | [`branch-and-merge-workflow.md`](docs/agents/branch-and-merge-workflow.md)：主线名、预演、`--no-ff`、收口四件事、worktree 纪律 |
 | 干活时发现 bug / 想顺手修 | 先登记看板卡（走 `task-board` 通道），统一改，不就地动手；主人说「现在修」才改。**归属**：上游 DS-Bot 的缺陷提 issue；AI-Writer 缺陷不向上游提报，fork 内自修 |
