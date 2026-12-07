@@ -1866,8 +1866,8 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
         const dialogueAdvisory = dialogueFreeParagraphAdvisory(writerChapterInfo.chapterNumber, cleanDraftText)
         if (dialogueAdvisory) {
           callbacks.log(uiText(
-            `  第 ${writerChapterInfo.chapterNumber} 章：整段无对白的段落 ${dialogueAdvisory.withoutDialogue}/${dialogueAdvisory.total}（${dialogueAdvisory.percent}%），开篇建议每段至少一句对白。`,
-            `  Chapter ${writerChapterInfo.chapterNumber}: ${dialogueAdvisory.withoutDialogue}/${dialogueAdvisory.total} paragraphs (${dialogueAdvisory.percent}%) carry no dialogue; opening chapters read better with at least one line per paragraph.`,
+            `第 ${writerChapterInfo.chapterNumber} 章：整段无对白的段落 ${dialogueAdvisory.withoutDialogue}/${dialogueAdvisory.total}（${dialogueAdvisory.percent}%），参考：开篇建议每段至少一句对白`,
+            `Chapter ${writerChapterInfo.chapterNumber}: ${dialogueAdvisory.withoutDialogue}/${dialogueAdvisory.total} paragraphs (${dialogueAdvisory.percent}%) carry no dialogue; reference: opening chapters read better with at least one line per paragraph.`,
           ))
         }
       }
