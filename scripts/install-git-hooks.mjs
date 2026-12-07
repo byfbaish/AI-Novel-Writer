@@ -41,17 +41,16 @@ ${MARKER}
 # 只拦 .batch/（卡面/判词/派单/报告这些协作介质），产品码在卡分支上照常提交。
 #
 # 主分支名不再写死（写死一次就过期一次：主线 11-19 叫 exp/mainline-1119，
-# 12-07 起是 exp/resource-ledger）。单点来源，按顺序取：
-#   1) 仓库配置 awn.mainBranch（推荐；设一次：git config awn.mainBranch <branch>）
-#   2) origin/HEAD 指向的远程默认分支
-# 两者都没有时不拦（打印警告），宁可少拦一次，也不要拦错分支逼人 --no-verify。
+# 12-07 起是 exp/resource-ledger）。单点来源：
+#   git config awn.mainBranch <branch>
+# 没有配置时不拦（打印警告并跳过）——宁可少拦一次，也不要拿错分支名把
+# 正常提交全拦回去、逼人用 --no-verify（那等于把闸门拆了）。
+# 特别注意：不要回退到 origin/HEAD —— 本仓 origin/HEAD 指 master（上游同步基线），
+# 不是工作主线。
 main=$(git config --get awn.mainBranch)
-if [ -z "$main" ]; then
-  main=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||')
-fi
 branch=$(git rev-parse --abbrev-ref HEAD)
 if [ -z "$main" ]; then
-  echo "警告：无法确定主分支名（git config awn.mainBranch 与 origin/HEAD 都为空），本次跳过 .batch 分支闸门。"
+  echo "警告：未配置 awn.mainBranch，本次跳过 .batch 分支闸门（设一次：git config awn.mainBranch <branch>）。"
 elif [ "$branch" != "$main" ]; then
   docs_staged=$(git diff --cached --name-only --diff-filter=ACMR -- '.batch/')
   if [ -n "$docs_staged" ]; then
