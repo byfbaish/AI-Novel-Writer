@@ -38,3 +38,10 @@ To: developer（本卡执行方）
 ## §4 交件
 
 报告 `.batch/night/staging/card-para-dialogue-report.md`：挂点行号＋改后 diff 摘要＋四条测试输出原文＋`check:fast` 结果＋一次真实生成里该日志行的原文。
+
+## §5 结项（2026-12-08）
+
+- **已合入主线 `491602677`**（`--no-ff`，保住两笔：卡面所列实际分支为 `card/1207-para-dialogue`，提交 `887285956` → `d08f1ea4e`；卡面 §1 写的 `card/para-dialogue-1207` 与实际不一致，已由 admin 记账，本卡不改历史文本）。
+- 分支 `card/1207-para-dialogue` 已删。
+- QA 判词：文案三处逐字对上（含「参考：」、无句末「。」、无行首空格），`generate-draft.command.test.ts` **282 passed**，`check:fast` 全绿。
+- **待补（明记一笔）**：`card-para-dialogue-report.md` 的「一次真实生成里的日志行原文」**本轮未起应用、给不出**，报告已如实写「待下次实机补」，不许编一行充数。
