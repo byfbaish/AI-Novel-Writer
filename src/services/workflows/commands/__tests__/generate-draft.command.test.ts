@@ -54,6 +54,38 @@ vi.mock('../../chapter-materials', async importOriginal => {
   return { ...actual, assembleChapterMaterials: vi.fn(actual.assembleChapterMaterials) }
 })
 
+/**
+ * 块头位置：行首锚定（`^` 或换行后、允许前导空格）。
+ *
+ * 块正文里可能引用别的块名（如「不受【文风适用边界】…豁免」），那种引用**不是块头**；
+ * 位置断言测的是「块头先后」，所以一律用本函数，不用裸 `indexOf`。
+ */
+function headingIndexRaw(text: string, heading: string): number {
+  const escaped = heading.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
+  const anchored = new RegExp(`(?:^|\\n)[ \\t]*(${escaped})`, 'gu')
+  const match = anchored.exec(text)
+  if (match) return match.index + match[0].length - match[1]!.length
+  // 行内块头只可能出现在块尾（拼接时贴到上一块末尾），取最后一次出现；不用 indexOf（那是这次红的根因）。
+  return text.lastIndexOf(heading)
+}
+
+describe('headingIndexRaw · 块头定位', () => {
+  it('正文引用在前、真块头在后：取真块头，不取引用', () => {
+    const text = '【叙述语域】\n…本条是硬规则，不受【文风适用边界】「无需逐条强行兑现」的豁免。\n\n【文风适用边界】\n- 文风仅用于选择表达方式'
+    expect(headingIndexRaw(text, '【文风适用边界】')).toBe(text.lastIndexOf('【文风适用边界】'))
+    expect(text.indexOf('【文风适用边界】')).toBeLessThan(headingIndexRaw(text, '【文风适用边界】'))
+  })
+
+  it('块名只在行首出现：返回该位置', () => {
+    const text = '正文\n【本章篇幅合同】\n内容'
+    expect(headingIndexRaw(text, '【本章篇幅合同】')).toBe(text.indexOf('【本章篇幅合同】'))
+  })
+
+  it('完全没有该块名：返回 -1', () => {
+    expect(headingIndexRaw('正文里没有任何块头', '【本章篇幅合同】')).toBe(-1)
+  })
+})
+
 describe('generate draft command text cleanup', () => {
   it('主进程正文投影保持旧续接规则且不改原始片段', () => {
     const first = `<think>内部推理</think>\n${'林舟守在海港等待潮汐。'.repeat(12)}\n\n未完待续`
@@ -4043,6 +4075,71 @@ ${headingPrefix}第3章：潮门
       expect(continuation.match(/【AI 味硬规则】/gu) ?? []).toHaveLength(1)
       expect(systemTextOf(runtime, 1)).not.toContain(AI_SLOP_HEADING)
 
+    })
+
+    it('CARD-1206 · 正文引用块名不夺锚点：作者原文写【文风适用边界】时，块仍插在真块头之前', async () => {
+      const builtin = BUILTIN_PROMPTS.find(template => template.key === 'first_chapter_draft')!
+      const runtime = fakeOutcomes(outcome('正'.repeat(900), 'stop'))
+      // 作者原文里出现块名引用，且**排在真块头之前** —— 旧实现按 `indexOf` 取第一次命中的
+      // 位置，会把语域块插进这句话中间，并把 AI 味块再插进语域块里的同一处引用。
+      const authorText = '作者原话：本章照【文风适用边界】里那条写，不逐条兑现。'
+      const { context, callbacks, command } = setup({
+        runtime,
+        wordsTarget: 900,
+        customDraftTemplate: {
+          ...builtin,
+          writingLanguage: 'zh-CN',
+          systemSuffix: '',
+          requiredContextVariables: [],
+          content: `自定义正文任务。\n\n${authorText}\n\n【文风要求（如有）】\n见上文。\n`,
+        },
+      })
+
+      await command.execute({ step: {}, context, callbacks })
+
+      const initial = userTextOf(runtime, 0)
+      // ① 作者原文整段连续：没被块劈开。
+      expect(initial).toContain(authorText)
+      // ② 两个块都落在原文之后、真块头之前，语序仍是 语域 → AI 味 → 文风。
+      const order = ['【叙述语域】', AI_SLOP_HEADING, '【文风要求（如有）】']
+        .map(marker => headingIndexRaw(initial, marker))
+      expect(order.every(index => index >= 0)).toBe(true)
+      expect(order).toEqual([...order].sort((left, right) => left - right))
+      expect(initial.indexOf(authorText)).toBeLessThan(order[0]!)
+      expect(initial.match(/【叙述语域】/gu) ?? []).toHaveLength(1)
+      expect(initial.match(/【AI 味硬规则】/gu) ?? []).toHaveLength(1)
+    })
+
+    it('CARD-1206 · 正文提到块名时两块仍被注入（不得因 includes 命中而整块跳过）', async () => {
+      const builtin = BUILTIN_PROMPTS.find(template => template.key === 'first_chapter_draft')!
+      const runtime = fakeOutcomes(outcome('正'.repeat(900), 'stop'))
+      // 作者原文里点名两个块。旧实现用 `prompt.includes(heading)` 判断「模板已带块头」，
+      // 正文一提到块名就 return，两块**整块缺失**（句子完整、顺序正常、测试还绿）。
+      const authorText = '作者原话：【叙述语域】和【AI 味硬规则】这两块都按默认来。'
+      const { context, callbacks, command } = setup({
+        runtime,
+        wordsTarget: 900,
+        customDraftTemplate: {
+          ...builtin,
+          writingLanguage: 'zh-CN',
+          systemSuffix: '',
+          requiredContextVariables: [],
+          content: `自定义正文任务。\n\n${authorText}\n\n【文风要求（如有）】\n见上文。\n`,
+        },
+      })
+
+      await command.execute({ step: {}, context, callbacks })
+
+      const initial = userTextOf(runtime, 0)
+      expect(initial).toContain(authorText)
+      // 作者原文各 1 次 ＋ 注入的块头各 1 次 = 2；旧实现只有 1（＝块没进来）。
+      expect(initial.match(/【叙述语域】/gu) ?? []).toHaveLength(2)
+      expect(initial.match(/【AI 味硬规则】/gu) ?? []).toHaveLength(2)
+      const order = ['【叙述语域】', AI_SLOP_HEADING, '【文风要求（如有）】']
+        .map(marker => headingIndexRaw(initial, marker))
+      expect(order.every(index => index >= 0)).toBe(true)
+      expect(order).toEqual([...order].sort((left, right) => left - right))
+      expect(initial.indexOf(authorText)).toBeLessThan(order[0]!)
     })
 
     it('T7 · 英文稿用同名英文块，位置与中文一致', async () => {

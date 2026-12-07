@@ -703,6 +703,25 @@ The narrative layer uses the same contemporary spoken baseline as the dialogue: 
 `
 
 /**
+ * 块头锚点：**只在行首**（`^` 或换行后，允许前导空白）出现时才算块头，否则返回 -1。
+ *
+ * 为什么不能 `indexOf` / `includes`：块正文里会引用别的块名（作者原文同样可能提到）。
+ * 首稿先插语域块、再插 AI 味块，第二次按 `indexOf` 找锚点会先命中正文里的引用，
+ * 于是整块规则被插进句子中间；用 `includes` 判「模板已带块头」则会让整块被静默跳过。
+ * （2026-12-06 实测缺陷，卡 `CARD-1206-BRACKET-TRUNC`。）
+ *
+ * 找不到行首块头时返回 -1，由调用方走「接在段末」退化分支；**不要退回 `lastIndexOf`**：
+ * 「行内块头只可能出现在块尾」只是当前拼接顺序的巧合，正文引用落在块尾时同样会落错。
+ */
+function headingOffsetInPrompt(prompt: string, heading: string): number {
+  const escaped = heading.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
+  const match = new RegExp(`(?:^|\\r?\\n)[ \\t]*${escaped}`, 'u').exec(prompt)
+  if (!match) return -1
+  // 匹配串 = 可选换行 + 前导空白 + 块名；插入点要落在块名首字符，不能落在换行 / 空白上。
+  return match.index + match[0].length - heading.length
+}
+
+/**
  * 首稿请求的语域注入（补正 01）：把**同一份**语域块按「全局写作要求之后、文风要求之前」
  * 的语序接进模板渲染结果。
  *
@@ -713,13 +732,14 @@ The narrative layer uses the same contemporary spoken baseline as the dialogue: 
  */
 function injectProseRegisterIntoInitialPrompt(writingLanguage: WritingLanguage, prompt: string): string {
   const heading = promptLanguageText(writingLanguage, '【叙述语域】', '[Narrative register]')
-  if (prompt.includes(heading)) return prompt
+  // 「模板自己带块头」必须是**行首块头**：正文里提到块名不算，否则整块会被静默跳过。
+  if (headingOffsetInPrompt(prompt, heading) >= 0) return prompt
   const block = promptLanguageText(writingLanguage, PROSE_REGISTER_BLOCK_ZH, PROSE_REGISTER_BLOCK_EN)
   const styleHeadings = writingLanguage === 'en-US'
     ? ['[Writing style]', '[Writing-style applicability]']
     : ['【文风要求（如有）】', '【文风要求】', '【文风适用边界】']
   const insertAt = styleHeadings
-    .map(styleHeading => prompt.indexOf(styleHeading))
+    .map(styleHeading => headingOffsetInPrompt(prompt, styleHeading))
     .filter(index => index >= 0)
     .sort((left, right) => left - right)[0]
   if (insertAt === undefined) return `${prompt}\n\n${block.trimEnd()}`
@@ -742,13 +762,14 @@ function injectProseRegisterIntoInitialPrompt(writingLanguage: WritingLanguage, 
  */
 function injectAiSlopRulesIntoInitialPrompt(writingLanguage: WritingLanguage, prompt: string): string {
   const heading = promptLanguageText(writingLanguage, '【AI 味硬规则】', '[AI-slop hard rules]')
-  if (prompt.includes(heading)) return prompt
+  // 同上：正文引用块名不得让整块被跳过。
+  if (headingOffsetInPrompt(prompt, heading) >= 0) return prompt
   const block = promptLanguageText(writingLanguage, AI_SLOP_RULES_BLOCK_ZH, AI_SLOP_RULES_BLOCK_EN)
   const styleHeadings = writingLanguage === 'en-US'
     ? ['[Writing style]', '[Writing-style applicability]']
     : ['【文风要求（如有）】', '【文风要求】', '【文风适用边界】']
   const insertAt = styleHeadings
-    .map(styleHeading => prompt.indexOf(styleHeading))
+    .map(styleHeading => headingOffsetInPrompt(prompt, styleHeading))
     .filter(index => index >= 0)
     .sort((left, right) => left - right)[0]
   if (insertAt === undefined) return `${prompt}\n\n${block.trimEnd()}`
