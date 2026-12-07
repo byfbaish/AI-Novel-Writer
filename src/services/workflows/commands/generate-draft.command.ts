@@ -331,6 +331,47 @@ export function dialogueFreeParagraphAdvisory(chapterNumber: number, text: strin
   return { withoutDialogue, total, percent: Math.round(withoutDialogue / total * 100) }
 }
 
+/**
+ * CARD-1207-OPENING-CAST：开篇同场出场人物数的阈值（超过才报）。
+ *
+ * **阈值待第 1 章真实样本校准后由 admin 定**，这里只是一处常量，便于改；
+ * 不要在调用点另写一份数字。
+ */
+export const OPENING_CAST_ADVISORY_THRESHOLD = 4
+
+/**
+ * CARD-1207-OPENING-CAST：开篇同场出场人物数（只对第 1 章报，advisory 不拦生成）。
+ *
+ * 数据来源只有两样已加载的东西：`readCharacterProfiles` 匹配到的角色名（本章蓝图点名、
+ * 名册里确有卡片的那批）＋本章正文。**0 次新增 DB 读**。
+ *
+ * 「同场」的取法：第 1 章开篇通常就在一场里，按「本章正文里出现的角色数」近似；
+ * 这是本卡已知的粗糙处，误报率要靠真实样本回溯校准（报告里写「近似」，不写「同场」）。
+ *
+ * 名字按长度倒序匹配、命中后从余文里删掉再匹配短名，避免「张三」被「张三丰」重复计一次。
+ * `hasRosterGap`（蓝图点名但名册缺卡）为真时返回 null：那种情况已有既有告警，
+ * 不叠加成两条（卡面 §2 第 4 条）。
+ */
+export function openingCastAdvisory(
+  chapterNumber: number,
+  characterNames: readonly string[],
+  draftText: string,
+  hasRosterGap = false,
+): { count: number; names: string[] } | null {
+  if (chapterNumber !== 1 || hasRosterGap) return null
+  const unique = [...new Set(characterNames.map(name => name.trim()).filter(Boolean))]
+    .sort((left, right) => right.length - left.length)
+  let rest = draftText
+  const appearing: string[] = []
+  for (const name of unique) {
+    if (!rest.includes(name)) continue
+    appearing.push(name)
+    rest = rest.split(name).join('')
+  }
+  if (appearing.length < OPENING_CAST_ADVISORY_THRESHOLD) return null
+  return { count: appearing.length, names: appearing }
+}
+
 function toWriterChapterInfo(chapterInfo: ChapterInfo): WriterChapterInfo {
   return {
     chapterNumber: chapterInfo.chapterNumber,
@@ -1870,6 +1911,21 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
             `Chapter ${writerChapterInfo.chapterNumber}: ${dialogueAdvisory.withoutDialogue}/${dialogueAdvisory.total} paragraphs (${dialogueAdvisory.percent}%) carry no dialogue; reference: opening chapters read better with at least one line per paragraph.`,
           ))
         }
+        // CARD-1207-OPENING-CAST：开篇出场人物数只对第 1 章记一条日志（advisory），不拦生成。
+        // 名单与缺口都来自上面那次 `readCharacterProfiles`，本段 0 次新增 DB 读。
+        const castAdvisory = openingCastAdvisory(
+          writerChapterInfo.chapterNumber,
+          characterProfilesResult.names,
+          cleanDraftText,
+          characterProfilesResult.missingNames.length > 0,
+        )
+        if (castAdvisory) {
+          const cast = castAdvisory.names.join('、')
+          callbacks.log(uiText(
+            `第 ${writerChapterInfo.chapterNumber} 章：开篇出场人物 ${castAdvisory.count} 人（${cast}），参考：开篇同场建议不超过 ${OPENING_CAST_ADVISORY_THRESHOLD - 1} 人`,
+            `Chapter ${writerChapterInfo.chapterNumber}: ${castAdvisory.count} characters appear in the opening (${castAdvisory.names.join(', ')}); reference: keep the opening scene to ${OPENING_CAST_ADVISORY_THRESHOLD - 1} or fewer.`,
+          ))
+        }
       }
       if (!alreadySaved && hasSubstantialPreviousChapterReuse(previousEnding, cleanDraftText, writingLanguage)) {
         const replayMeasurement = measurePreviousChapterReuse(previousEnding, cleanDraftText, writingLanguage)
@@ -2720,7 +2776,7 @@ ${params.candidate.text}`,
     projectSession: ProjectSessionContext,
     writingLanguage: WritingLanguage,
     relevantCharacterNames: readonly string[],
-  ): Promise<{ text: string; missingNames: string[] }> {
+  ): Promise<{ text: string; missingNames: string[]; names: string[] }> {
     try {
       const roster = await ipc.invokeWithProjectSession(projectSession, 'db:character-roster-read', projectPath)
       if (roster.status !== 'ready' && roster.status !== 'empty') {
@@ -2731,6 +2787,7 @@ ${params.candidate.text}`,
             '(character-profile provenance is unknown or needs repair; it was not injected as author fact)',
           ),
           missingNames: [],
+          names: [],
         }
       }
       const profiles: string[] = []
@@ -2790,6 +2847,10 @@ ${params.candidate.text}`,
       return {
         text: profiles.length > 0 ? profiles.join('\n') : '',
         missingNames: missingNames.sort((left, right) => left.localeCompare(right, 'zh-CN')),
+        // CARD-1207-OPENING-CAST：蓝图里点名、名册里确有卡片的角色名（沿用蓝图拼写，
+        // 因为正文里的称呼跟蓝图一致的概率最高）。这份名单来自上面已读的那一次名册，
+        // 不额外读库；歧义匹配（旧名被多个角色复用）不计入。
+        names: [...matchedNames].sort((left, right) => left.localeCompare(right, 'zh-CN')),
       }
     } catch {
       return {
@@ -2799,6 +2860,7 @@ ${params.candidate.text}`,
           '(character profiles unavailable; legacy currentState and characters_arch were not treated as author facts)',
         ),
         missingNames: [],
+        names: [],
       }
     }
   }

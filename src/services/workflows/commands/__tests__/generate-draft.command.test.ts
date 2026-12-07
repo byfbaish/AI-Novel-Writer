@@ -44,6 +44,8 @@ import {
   synopsisSettingSectionsForDraft,
   measureDialogueFreeParagraphs,
   dialogueFreeParagraphAdvisory,
+  openingCastAdvisory,
+  OPENING_CAST_ADVISORY_THRESHOLD,
   type GenerateDraftCommandDependencies,
 } from '../generate-draft.command'
 import { assembleChapterMaterials } from '../../chapter-materials'
@@ -108,6 +110,34 @@ describe('CARD-1207-PARA-DIALOGUE · 整段无对白计数（advisory 不拦生�
     const text = '他把碗放下，没抬头。\n\n“多少钱？”\n'
     expect(dialogueFreeParagraphAdvisory(4, text)).toBeNull()
     expect(dialogueFreeParagraphAdvisory(1, text)).toEqual({ withoutDialogue: 1, total: 2, percent: 50 })
+  })
+})
+
+describe('CARD-1207-OPENING-CAST · 开篇出场人物数（advisory 不拦生成）', () => {
+  const cast = ['林舟', '顾九', '沈砚', '阿禾']
+  const text = '林舟推门进来，顾九在擦刀。沈砚把茶推过去，阿禾缩在门边没吭声。'
+
+  it('第 1 章同场 4 人：触发，日志给人数与角色名', () => {
+    expect(OPENING_CAST_ADVISORY_THRESHOLD).toBe(4)
+    expect(openingCastAdvisory(1, cast, text)).toEqual({ count: 4, names: cast })
+  })
+
+  it('同文第 2 章：不触发', () => {
+    expect(openingCastAdvisory(2, cast, text)).toBeNull()
+  })
+
+  it('同场 2–3 人：不触发', () => {
+    expect(openingCastAdvisory(1, cast, '林舟推门进来，顾九在擦刀，沈砚把茶推过去。')).toBeNull()
+  })
+
+  it('名册缺人（hasRosterGap）：不叠加，交既有告警', () => {
+    expect(openingCastAdvisory(1, cast, text, true)).toBeNull()
+  })
+
+  it('长短名互为前缀时按长度倒序匹配，不把一个人算两次', () => {
+    const names = ['张三', '张三丰']
+    expect(openingCastAdvisory(1, names, '张三丰提着剑站在门口。')).toBeNull()
+    expect(openingCastAdvisory(1, [...names, '李四', '王五', '赵六'], '张三、李四、王五、赵六都到了。')).toEqual({ count: 4, names: ['张三', '李四', '王五', '赵六'] })
   })
 })
 
