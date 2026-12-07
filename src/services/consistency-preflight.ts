@@ -7,6 +7,7 @@ import {
   findBlueprintSpaceTimeRisks, findDuplicateSlotAttackRisks,
 } from '../shared/consistency-preflight'
 import { findCharacterRosterRisks } from '../shared/character-roster-consistency'
+import { findObjectStateConflicts } from '../shared/object-state-consistency'
 import { normalizeSpaceRefs, parseSpaceRules } from '../shared/space-time-consistency'
 import {
   describeNamedEntityCoverage, findUnregisteredPersonRisks, parseNamedPersonRegistrations,
@@ -26,6 +27,29 @@ export interface ConsistencyPreflightResult {
    * 只有真正跑过 `readConsistencyPreflight` 的结果才有。
    */
   coverage?: ConsistencyPreflightCoverage
+}
+
+/**
+ * 章内物件状态对账（卡 CH1-K1）：**以正文为输入**的那一条规则组。
+ *
+ * 与 `readConsistencyPreflight` 的分工：那个读蓝图与投影，这个只读**待审那一章**的正文。
+ * 豁免走**同一个** IPC（`db:consistency-exemption-list`），所以作者在既有面板里豁免过的键
+ * 对新规则同样生效，不需要第二套豁免表。
+ *
+ * 只出 finding，不做任何写操作；不缓存、不落库 —— 与审稿同生命周期（卡 §2.5 R4）。
+ */
+export async function readObjectStatePreflight(
+  session: ProjectSessionContext,
+  chapterNo: number,
+  draftText: string,
+): Promise<ConsistencyPreflightResult> {
+  const exemptions = await ipc.invokeWithProjectSession(
+    session, 'db:consistency-exemption-list', session.projectPath,
+  ) as ConsistencyExemption[]
+  return {
+    findings: findObjectStateConflicts(draftText, { chapterNumber: chapterNo, exemptions }),
+    exemptions,
+  }
 }
 
 export async function readConsistencyPreflight(
