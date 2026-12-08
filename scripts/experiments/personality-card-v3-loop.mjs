@@ -36,6 +36,9 @@ const MODEL = arg('--model', 'qwen3.5:9b-128k')
 const RUNS = Number(arg('--runs', '3'))
 const ONLY_CASE = arg('--case', null) ? Number(arg('--case')) : null
 const DRY = ARGS.includes('--dry')
+// OpenAI 兼容端点（Magpie / vLLM / llama.cpp 的 /v1 服务）。留空则走 Ollama 原生 /api/chat。
+const OPENAI_BASE = arg('--base', process.env.EXPERIMENT_BASE ?? '')
+const API_KEY = process.env.EXPERIMENT_API_KEY ?? 'local'
 const OUT_DIR = path.join(process.cwd(), 'scripts', 'experiments', 'out')
 const OUT_FILE = path.join(OUT_DIR, `personality-v3-${MODEL.replace(/[^a-z0-9.]/gi, '')}.jsonl`)
 
@@ -109,6 +112,20 @@ function buildMessages(context) {
 
 async function chat(messages, seed) {
   const t0 = Date.now()
+  if (OPENAI_BASE) {
+    const res = await fetch(`${OPENAI_BASE.replace(/\/$/, '')}/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${API_KEY}` },
+      body: JSON.stringify({ model: MODEL, messages, stream: false, temperature: 0.2, max_tokens: 2500 }),
+    })
+    if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`)
+    const json = await res.json()
+    const choice = json.choices?.[0]?.message ?? {}
+    const text = choice.content ?? ''
+    const reasoning = choice.reasoning_content ?? choice.reasoning ?? ''
+    // 推理模型先出思维链；content 为空时退回 reasoning，并在记录里标明，免得把思维链当正文判。
+    return { text: text || reasoning, ms: Date.now() - t0, evalCount: json.usage?.completion_tokens ?? 0, usedReasoning: !text && !!reasoning }
+  }
   const res = await fetch('http://localhost:11434/api/chat', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -153,7 +170,7 @@ for (const item of picks) {
     const seed = 1000 + item.id * 100 + run
     try {
       const result = await chat(buildMessages(item.context), seed)
-      record({ model: MODEL, caseId: item.id, label: item.label, run, seed, ms: result.ms, evalCount: result.evalCount, personality: result.text.trim() })
+      record({ model: MODEL, caseId: item.id, label: item.label, run, seed, ms: result.ms, evalCount: result.evalCount, usedReasoning: result.usedReasoning ?? false, personality: result.text.trim() })
       done += 1
       console.log(`  case ${item.id} run ${run} ok (${result.ms}ms, ${result.text.length} chars)`)
     } catch (error) {
